@@ -7,7 +7,11 @@ namespace QuizRoom.Contracts;
 
 public enum RoomStatus { Lobby, Question, QuestionResults, Finished }
 
-/// <summary>Строка рейтинга (краткого и итогового).</summary>
+/// <summary>
+/// Строка рейтинга (краткого и итогового).
+/// Ничьи: одинаковые очки дают одинаковое место, следующее место пропускается (1, 2, 2, 4).
+/// Внутри ничьей порядок по нику.
+/// </summary>
 public record LeaderboardEntryDto(int Rank, string Nick, int Score);
 
 // ======================= Авторизация ведущего =======================
@@ -91,34 +95,17 @@ public record PlayerQuestionResultDto(
     int Rank,
     List<LeaderboardEntryDto> TopLeaderboard);
 
-/// <summary>Число ответов по одному варианту.</summary>
-public record OptionAnswerCountDto(int OptionId, int Count);
-
 /// <summary>Итог вопроса для ведущего.</summary>
 public record HostQuestionResultDto(
     int CorrectOptionId,
     int AnsweredCount,
     int TotalPlayers,
-    List<LeaderboardEntryDto> TopLeaderboard,
-    List<OptionAnswerCountDto> AnswersPerOption);   // число ответов по каждому варианту
-
-/// <summary>Результат возврата игрока в игру после обрыва связи.</summary>
-public record RejoinResult(
-    bool Success,
-    string? Error,
-    RoomStatus Status,
-    int TotalPlayers,
-    QuestionForPlayerDto? CurrentQuestion,
-    bool AlreadyAnswered,
-    PlayerQuestionResultDto? LastResult);
+    List<LeaderboardEntryDto> TopLeaderboard);
 
 /// <summary>Итоги закрытого вопроса: для ведущего и для каждого игрока.</summary>
 public record QuestionClosure(
     HostQuestionResultDto ForHost,
-    Dictionary<string, PlayerQuestionResultDto> ForPlayers);   // ключ — connectionId
-
-/// <summary>Результат отключения: хабу нужно знать, кому слать PlayerLeft.</summary>
-public record DisconnectResult(string Code, bool WasHost, string? Nick, int TotalPlayers);
+    Dictionary<string, PlayerQuestionResultDto> ForPlayers);   // ключ — connectionId игрока
 
 public record JoinResult(bool Success, string? Error);       // Error: "Комната не найдена", "Игра уже началась", "Ник занят", "Недопустимая длина ника", "Комната заполнена"
 public record AnswerResult(bool Accepted, string? Error);    // Error: "Время вышло", "Ответ уже отправлен"
@@ -128,19 +115,27 @@ public record CreateRoomResult(bool Success, string? RoomCode, string? Error); /
 
 public interface IRoomManager
 {
-    /// <summary>Создать комнату: загрузить вопросы из БД в память, сгенерировать числовой код.</summary>
+    /// <summary>Создать комнату: загрузить вопросы из БД в память, сгенерировать числовой код (6 цифр).</summary>
     Task<CreateRoomResult> CreateRoomAsync(int hostId, string hostConnectionId, int quizId);
 
+    /// <summary>Подключение игрока. Не более 30 игроков в комнате.</summary>
     JoinResult JoinRoom(string code, string nick, string connectionId);
 
-    /// <summary>Возврат игрока по нику с новым connectionId.</summary>
-    RejoinResult RejoinRoom(string code, string nick, string newConnectionId);
+    /// <summary>Принадлежит ли соединение ведущему этой комнаты. Хаб проверяет им права на управление.</summary>
+    bool IsHost(string code, string connectionId);
 
+    /// <summary>false, если нет игроков или комната уже не в лобби.</summary>
     bool StartGame(string code, string hostConnectionId);
+
+    /// <summary>Следующий вопрос или null, если вопросы закончились (тогда хаб завершает игру).</summary>
     QuestionForPlayerDto? StartNextQuestion(string code);
+
     AnswerResult SubmitAnswer(string code, string connectionId, int optionId, DateTime receivedAtUtc);
 
-    /// <summary>Сколько игроков ответили и сколько всего.</summary>
+    /// <summary>
+    /// Сколько игроков ответили и сколько всего. Отключившиеся игроки остаются в комнате,
+    /// поэтому, если кто-то из них не ответил, вопрос закроется по таймеру.
+    /// </summary>
     (int Answered, int Total) GetAnswerCount(string code);
 
     /// <summary>Закрыть вопрос. Идемпотентно: при гонке таймера и «все ответили» второй вызов вернёт null.</summary>
@@ -149,8 +144,11 @@ public interface IRoomManager
     /// <summary>Завершить игру и вернуть итоговый рейтинг (для GameEnded).</summary>
     List<LeaderboardEntryDto> EndGame(string code);
 
-    /// <summary>Вызывается при разрыве соединения. Если это ведущий — игра завершается.</summary>
-    DisconnectResult? HandleDisconnect(string connectionId);
+    /// <summary>
+    /// Вызывается при разрыве соединения. Если отключился ведущий — комната завершается
+    /// и возвращается её код (хаб шлёт HostDisconnected). Иначе null.
+    /// </summary>
+    string? HandleDisconnect(string connectionId);
 }
 
 /// <summary>Чистая функция подсчёта очков. Покрыть unit-тестами.</summary>
@@ -166,35 +164,33 @@ public static class Scoring
 
 // ======================= SignalR хаб =======================
 // Группы: "room:{code}" — все участники, "host:{code}" — только ведущий.
-// Методы ведущего помечены [Authorize] (cookie-аутентификация).
+// Хаб без [Authorize]: hostId передаёт серверная Blazor-страница из IAuthService.CurrentHostId.
+// Права ведущего на комнату проверяются через IRoomManager.IsHost по connectionId.
+// Переподключение игрока и исключение игрока в первую версию не входят (ТЗ, п. 2.7).
 
 /// <summary>Методы, которые клиент вызывает на сервере.</summary>
 public interface IQuizHubServer
 {
-    // --- Ведущий ---
-    Task<CreateRoomResult> CreateRoom(int quizId);
+    // --- Ведущий (проверка IsHost, кроме CreateRoom) ---
+    Task<CreateRoomResult> CreateRoom(int hostId, int quizId);
     Task<bool> StartGame(string roomCode);          // false, если нет игроков
     Task NextQuestion(string roomCode);             // после последнего вопроса сервер сам шлёт GameEnded
     Task EndGame(string roomCode);
 
     // --- Игрок ---
     Task<JoinResult> JoinRoom(string roomCode, string nick);
-    Task<RejoinResult> RejoinRoom(string roomCode, string nick);
     Task<AnswerResult> SubmitAnswer(string roomCode, int optionId);
 }
 
 /// <summary>События, которые сервер отправляет клиентам.</summary>
 public interface IQuizHubClient
 {
-    // --- Всей группе room:{code} (экран ожидания игрока показывает число игроков) ---
+    // --- Ведущему (группа host:{code}) ---
     Task PlayerJoined(string nick, int totalPlayers);
-    Task PlayerLeft(string nick, int totalPlayers);
-
-    // --- Ведущему ---
     Task AnswerCountChanged(int answered, int totalPlayers);
     Task HostQuestionEnded(HostQuestionResultDto result);
 
-    // --- Всем в комнате ---
+    // --- Всем в комнате (группа room:{code}) ---
     Task GameStarted();
     Task QuestionStarted(QuestionForPlayerDto question);
     Task GameEnded(List<LeaderboardEntryDto> finalLeaderboard);
