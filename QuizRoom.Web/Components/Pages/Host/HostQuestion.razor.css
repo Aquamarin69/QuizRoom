@@ -308,3 +308,59 @@
         font-size: 22px;
     }
 }
+
+.mini-leaderboard-card {
+    background-color: #ffffff;
+    border: 2px solid #d8cbed;
+    border-radius: 22px;
+    padding: 20px 26px;
+    box-shadow: 0 8px 24px rgba(31, 27, 46, 0.08);
+}
+
+.mini-leaderboard-title {
+    margin: 0 0 14px;
+    font-size: 22px;
+    font-weight: 800;
+    color: #1f1b2e;
+}
+
+.mini-leaderboard-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.mini-leaderboard-row {
+    display: grid;
+    grid-template-columns: 44px 1fr auto;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 16px;
+    border-radius: 14px;
+    background-color: #f4effa;
+}
+
+.mini-rank {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    background-color: #6d28d9;
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 16px;
+}
+
+.mini-nick {
+    font-size: 18px;
+    font-weight: 700;
+    color: #1f1b2e;
+}
+
+.mini-score {
+    font-size: 18px;
+    font-weight: 800;
+    color: #5b21b6;
+}
