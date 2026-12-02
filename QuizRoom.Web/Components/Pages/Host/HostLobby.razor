@@ -1,6 +1,7 @@
 ﻿@page "/host/quizzes/{QuizId:int}/launch"
 @layout HostEmptyLayout
 @rendermode InteractiveServer
+@implements IAsyncDisposable
 @using QuizRoom.Contracts
 @inject IAuthService AuthService
 @inject IQuizService QuizService
@@ -50,7 +51,6 @@
 
                 <div class="dev-controls">
                     <button type="button" class="btn-dev" @onclick="SimulateJoin">+ Игрок</button>
-                    <button type="button" class="btn-dev" @onclick="SimulateLeave" disabled="@(players.Count == 0)">− Игрок</button>
                 </div>
             </div>
 
@@ -73,8 +73,8 @@
             <div class="lobby-actions">
                 <button type="button"
                         class="btn-start-game"
-                        @onclick="StartGame"
-                        disabled="@(players.Count == 0)">
+                        @onclick="StartGameAsync"
+                        disabled="@(players.Count == 0 || isStarting)">
                     Начать игру
                 </button>
             </div>
@@ -86,72 +86,116 @@
     [Parameter]
     public int QuizId { get; set; }
 
+    [SupplyParameterFromQuery(Name = "code")]
+    public string? RoomCodeQuery { get; set; }
+
+    private FakeGameConnection? connection;
     private readonly List<string> players = new();
-    private readonly string[] sampleNicks = ["Алексей", "Мария", "Дмитрий", "София", "Иван", "Анна", "Максим", "Елена"];
-    private int nextNickIndex;
 
     private string roomCode = string.Empty;
     private string quizTitle = string.Empty;
     private string? loadError;
     private string? startError;
+    private bool isStarting;
 
     protected override async Task OnInitializedAsync()
     {
-        if (AuthService.CurrentHostId is null)
+        if (AuthService.CurrentHostId is not int hostId)
         {
             Navigation.NavigateTo("/host/auth");
             return;
         }
 
-        var quiz = await QuizService.GetQuizAsync(QuizId);
-        if (quiz is null || quiz.Questions.Count == 0)
+        connection = new FakeGameConnection(QuizService);
+        connection.PlayerJoined += OnPlayerJoined;
+
+        if (!string.IsNullOrWhiteSpace(RoomCodeQuery) && connection.Attach(RoomCodeQuery))
         {
-            loadError = "Викторина без вопросов";
-            return;
+            roomCode = RoomCodeQuery;
+        }
+        else
+        {
+            CreateRoomResult createResult = await connection.CreateRoomAsync(hostId, QuizId);
+            if (!createResult.Success || string.IsNullOrEmpty(createResult.RoomCode))
+            {
+                loadError = createResult.Error ?? "Не удалось создать игровую комнату";
+                return;
+            }
+
+            roomCode = createResult.RoomCode;
         }
 
-        quizTitle = quiz.Title;
-        roomCode = Random.Shared.Next(100000, 999999).ToString();
+        FakeRoomSnapshot? snapshot = connection.GetSnapshot(roomCode);
+        if (snapshot is not null)
+        {
+            quizTitle = snapshot.QuizTitle;
+            players.AddRange(snapshot.Players);
+        }
+
+        connection.StartLobbySimulation(roomCode);
+    }
+
+    private void OnPlayerJoined(string nick, int totalPlayers)
+    {
+        _ = InvokeAsync(() =>
+        {
+            if (!players.Contains(nick, StringComparer.OrdinalIgnoreCase))
+            {
+                players.Add(nick);
+            }
+
+            startError = null;
+            StateHasChanged();
+        });
     }
 
     private void SimulateJoin()
     {
-        if (players.Count >= 30)
+        if (connection is not null && !string.IsNullOrEmpty(roomCode))
         {
-            return;
-        }
-
-        string baseNick = sampleNicks[nextNickIndex % sampleNicks.Length];
-        int suffix = nextNickIndex / sampleNicks.Length;
-        string nick = suffix == 0 ? baseNick : $"{baseNick} {suffix + 1}";
-        nextNickIndex++;
-
-        players.Add(nick);
-        startError = null;
-    }
-
-    private void SimulateLeave()
-    {
-        if (players.Count > 0)
-        {
-            players.RemoveAt(players.Count - 1);
+            connection.SimulateJoinPlayer(roomCode);
         }
     }
 
-    private void StartGame()
+    private async Task StartGameAsync()
     {
-        if (players.Count == 0)
+        if (connection is null || players.Count == 0)
         {
             startError = "Невозможно начать игру: нет подключённых игроков.";
             return;
         }
 
+        isStarting = true;
         startError = null;
-        Navigation.NavigateTo($"/host/quizzes/{QuizId}/play?players={players.Count}");
+
+        try
+        {
+            bool started = await connection.StartGameAsync(roomCode);
+            if (!started)
+            {
+                startError = "Невозможно начать игру: нет подключённых игроков.";
+                return;
+            }
+
+            Navigation.NavigateTo($"/host/quizzes/{QuizId}/play?code={roomCode}");
+        }
+        finally
+        {
+            isStarting = false;
+        }
     }
 
     private void GoBack()
     {
         Navigation.NavigateTo("/host/quizzes");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (connection is not null)
+        {
+            connection.PlayerJoined -= OnPlayerJoined;
+            await connection.DisposeAsync();
+        }
     }
 }

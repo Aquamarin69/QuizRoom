@@ -49,6 +49,13 @@
     }
 
     @* Состояние загрузки, пустой список или карточки викторин *@
+    @if (!string.IsNullOrEmpty(launchError))
+    {
+        <div class="validation-errors" role="alert">
+            @launchError
+        </div>
+    }
+
     @if (quizzes is null)
     {
         <p class="empty-state">Загрузка списка викторин...</p>
@@ -95,7 +102,8 @@
                         {
                             <button type="button"
                                     class="btn-action btn-launch"
-                                    @onclick="() => LaunchQuiz(quiz.Id)">
+                                    @onclick="() => LaunchQuizAsync(quiz.Id)"
+                                    disabled="@isBusy">
                                 запустить
                             </button>
                             <button type="button"
@@ -131,6 +139,9 @@
 
     // Идентификатор викторины, ожидающей подтверждения удаления
     private int? confirmDeleteQuizId;
+
+    // Ошибка запуска игровой комнаты (например, «Викторина без вопросов»)
+    private string? launchError;
 
     // Флаг выполнения асинхронной операции
     private bool isBusy;
@@ -266,11 +277,37 @@
     }
 
     /// <summary>
-    /// Переводит ведущего на страницу-заглушку запуска игровой комнаты.
+    /// Создаёт игровую комнату и переводит ведущего в лобби, либо показывает ошибку на месте.
     /// </summary>
-    private void LaunchQuiz(int quizId)
+    private async Task LaunchQuizAsync(int quizId)
     {
-        Navigation.NavigateTo($"/host/quizzes/{quizId}/launch");
+        if (AuthService.CurrentHostId is not int hostId)
+        {
+            Navigation.NavigateTo("/host/auth");
+            return;
+        }
+
+        launchError = null;
+        isBusy = true;
+
+        try
+        {
+            await using var connection = new FakeGameConnection(QuizService);
+            CreateRoomResult result = await connection.CreateRoomAsync(hostId, quizId);
+
+            if (result.Success && !string.IsNullOrEmpty(result.RoomCode))
+            {
+                Navigation.NavigateTo($"/host/quizzes/{quizId}/launch?code={result.RoomCode}");
+            }
+            else
+            {
+                launchError = result.Error ?? "Не удалось создать игровую комнату";
+            }
+        }
+        finally
+        {
+            isBusy = false;
+        }
     }
 
     /// <summary>
