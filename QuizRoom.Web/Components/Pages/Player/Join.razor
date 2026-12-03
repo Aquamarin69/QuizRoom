@@ -1,8 +1,10 @@
 @page "/player/join"
 @layout PlayerLayout
-@using QuizRoom.Web.Services
-@inject NavigationManager Navigation
 @using Microsoft.JSInterop
+@using QuizRoom.Contracts
+@using QuizRoom.Web.Services
+@inject IGameConnection GameConnection
+@inject NavigationManager Navigation
 @inject IJSRuntime JSRuntime
 @implements IDisposable
 
@@ -107,13 +109,13 @@
 </div>
 
 @code {
-    private IGameConnection GameConnection => FakeGameConnection.Shared;
     private string roomCode = "";
     private string nickname = "";
     private string? errorMessage;
 
     private bool isJoined;
     private bool isConnecting;
+    private bool isDisposed;
 
     private bool isConnectionAvailable = true;
     private int totalPlayers = 0;
@@ -121,21 +123,15 @@
     protected override void OnInitialized()
     {
         GameConnection.PlayerJoined += OnPlayerJoined;
-        GameConnection.ConnectionStateChanged += OnConnectionStateChanged;
         GameConnection.QuestionStarted += OnQuestionStarted;
-    }
-
-    private void OnConnectionStateChanged(bool connected)
-    {
-        _ = InvokeAsync(() =>
-        {
-            isConnectionAvailable = connected;
-            StateHasChanged();
-        });
+        GameConnection.GameStarted += OnGameStarted;
     }
 
     private void OnPlayerJoined(string nick, int count)
     {
+        if (isDisposed)
+            return;
+
         _ = InvokeAsync(() =>
         {
             totalPlayers = count;
@@ -143,19 +139,40 @@
         });
     }
 
-    private void OnQuestionStarted(QuizRoom.Contracts.QuestionForPlayerDto question)
+    private void OnGameStarted()
     {
+        if (isDisposed)
+            return;
+
         _ = InvokeAsync(() =>
         {
-            Navigation.NavigateTo("/player/question");
+            if (!isDisposed)
+            {
+                Navigation.NavigateTo("/player/question");
+            }
+        });
+    }
+
+    private void OnQuestionStarted(QuestionForPlayerDto question)
+    {
+        if (isDisposed)
+            return;
+
+        _ = InvokeAsync(() =>
+        {
+            if (!isDisposed)
+            {
+                Navigation.NavigateTo("/player/question");
+            }
         });
     }
 
     public void Dispose()
     {
+        isDisposed = true;
         GameConnection.PlayerJoined -= OnPlayerJoined;
-        GameConnection.ConnectionStateChanged -= OnConnectionStateChanged;
         GameConnection.QuestionStarted -= OnQuestionStarted;
+        GameConnection.GameStarted -= OnGameStarted;
     }
 
     private string nicknameInitial =>
@@ -173,12 +190,6 @@
 
             nickname = await JSRuntime.InvokeAsync<string>(
                 "sessionStorage.getItem", "nickname") ?? "";
-
-            if (!string.IsNullOrWhiteSpace(roomCode) &&
-                !string.IsNullOrWhiteSpace(nickname))
-            {
-                FakeGameConnection.Shared.RestorePlayerSession(roomCode, nickname);
-            }
 
             StateHasChanged();
         }
@@ -225,7 +236,6 @@
 
             await JSRuntime.InvokeVoidAsync("sessionStorage.setItem", "roomCode", roomCode);
             await JSRuntime.InvokeVoidAsync("sessionStorage.setItem", "nickname", nickname);
-
         }
         catch (Exception)
         {

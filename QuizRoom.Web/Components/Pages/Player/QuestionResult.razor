@@ -1,7 +1,12 @@
-
 @page "/player/question-result"
 @layout PlayerLayout
+@using Microsoft.JSInterop
+@using QuizRoom.Contracts
 @using QuizRoom.Web.Services
+@inject IGameConnection GameConnection
+@inject NavigationManager Navigation
+@inject IJSRuntime JSRuntime
+@implements IDisposable
 
 <PageTitle>Итоги викторины — QuizRoom</PageTitle>
 
@@ -26,9 +31,8 @@
         </div>
 
         <div class="result-leaderboard">
-            <Leaderboard
-                Entries="FinalLeaderboard"
-                CurrentPlayerNick="CurrentPlayerNick" />
+            <Leaderboard Entries="FinalLeaderboard"
+                         CurrentPlayerNick="CurrentPlayerNick" />
         </div>
 
         <a href="/player/join" class="return-button">Вернуться к игре</a>
@@ -37,17 +41,7 @@
 </div>
 
 @code {
-    protected override void OnInitialized()
-    {
-        var result = FakeGameConnection.Shared.CurrentPlayerResult;
-
-        if (result is not null)
-        {
-            TotalScore = result.TotalScore;
-            CurrentPlayerNick = FakeGameConnection.Shared.CurrentNickname;
-            FinalLeaderboard = result.TopLeaderboard;
-        }
-    }
+    private bool isDisposed;
 
     [Parameter]
     public List<LeaderboardEntryDto> FinalLeaderboard { get; set; } = new();
@@ -59,9 +53,70 @@
     public int TotalScore { get; set; } = 0;
 
     private int PlayerRank =>
-    FinalLeaderboard.FirstOrDefault(
-        x => string.Equals(
-            x.Nick,
-            CurrentPlayerNick,
-            StringComparison.OrdinalIgnoreCase))?.Rank ?? 0;
+        FinalLeaderboard.FirstOrDefault(
+            x => string.Equals(
+                x.Nick,
+                CurrentPlayerNick,
+                StringComparison.OrdinalIgnoreCase))?.Rank ?? 0;
+
+    protected override void OnInitialized()
+    {
+        GameConnection.PlayerQuestionEnded += OnPlayerQuestionEnded;
+        GameConnection.GameEnded += OnGameEnded;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && string.IsNullOrWhiteSpace(CurrentPlayerNick))
+        {
+            CurrentPlayerNick = await JSRuntime.InvokeAsync<string>(
+                "sessionStorage.getItem", "nickname") ?? string.Empty;
+
+            StateHasChanged();
+        }
+    }
+
+    private void OnPlayerQuestionEnded(PlayerQuestionResultDto result)
+    {
+        if (isDisposed || result is null)
+            return;
+
+        _ = InvokeAsync(() =>
+        {
+            TotalScore = result.TotalScore;
+            FinalLeaderboard = result.TopLeaderboard;
+            StateHasChanged();
+        });
+    }
+
+    private void OnGameEnded(List<LeaderboardEntryDto> finalLeaderboard)
+    {
+        if (isDisposed)
+            return;
+
+        _ = InvokeAsync(() =>
+        {
+            FinalLeaderboard = finalLeaderboard;
+
+            var playerEntry = finalLeaderboard.FirstOrDefault(
+                x => string.Equals(
+                    x.Nick,
+                    CurrentPlayerNick,
+                    StringComparison.OrdinalIgnoreCase));
+
+            if (playerEntry is not null)
+            {
+                TotalScore = playerEntry.Score;
+            }
+
+            StateHasChanged();
+        });
+    }
+
+    public void Dispose()
+    {
+        isDisposed = true;
+        GameConnection.PlayerQuestionEnded -= OnPlayerQuestionEnded;
+        GameConnection.GameEnded -= OnGameEnded;
+    }
 }

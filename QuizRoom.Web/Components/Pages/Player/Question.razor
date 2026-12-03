@@ -1,7 +1,9 @@
 @page "/player/question"
 @layout PlayerLayout
+@using QuizRoom.Contracts
 @using QuizRoom.Web.Services
 @implements IDisposable
+@inject IGameConnection GameConnection
 @inject NavigationManager Navigation
 
 <PageTitle>Вопрос — QuizRoom</PageTitle>
@@ -30,17 +32,24 @@
         <div class="answer-options">
             @foreach (var option in CurrentQuestion.Options)
             {
+                var isDisabled = AnswerAccepted || isTimedOut || isSubmitting;
                 <button class="answer-button
                     @(selectedOptionId == option.Id ? "selected" : "")
-                    @(AnswerAccepted || isTimedOut ? "disabled" : "")"
-                        disabled="@(AnswerAccepted || isTimedOut)"
+                    @(isDisabled ? "disabled" : "")"
+                        disabled="@isDisabled"
                         @onclick="() => SelectAnswer(option.Id)">
                     @option.Text
                 </button>
             }
         </div>
 
-        @if (AnswerAccepted)
+        @if (!string.IsNullOrWhiteSpace(errorMessage))
+        {
+            <div class="question-message error">
+                @errorMessage
+            </div>
+        }
+        else if (AnswerAccepted)
         {
             <div class="question-message success">
                 Ответ принят! Ожидай окончания вопроса.
@@ -63,6 +72,10 @@
 </div>
 
 @code {
+    [Parameter]
+    [SupplyParameterFromQuery(Name = "roomCode")]
+    public string? RoomCode { get; set; }
+
     private QuestionForPlayerDto CurrentQuestion = new(
         1,
         10,
@@ -79,39 +92,79 @@
 
     private int TimeRemaining { get; set; } = 20;
     private int? selectedOptionId;
+    private bool isSubmitting;
     private bool AnswerAccepted;
     private bool isTimedOut;
+    private string? errorMessage;
+    private bool isDisposed;
 
-    private readonly CancellationTokenSource timerCancellation = new();
+    private CancellationTokenSource? timerCts;
 
     protected override void OnInitialized()
     {
-        CurrentQuestion = FakeGameConnection.Shared.CurrentQuestion ?? CurrentQuestion;
-        TimeRemaining = CurrentQuestion.TimeLimitSec;
-        _ = RunTimerAsync();
+        GameConnection.QuestionStarted += HandleQuestionStarted;
+        GameConnection.PlayerQuestionEnded += HandlePlayerQuestionEnded;
+        GameConnection.GameEnded += HandleGameEnded;
+        GameConnection.HostDisconnected += HandleHostDisconnected;
+
+        StartQuestionState(CurrentQuestion);
     }
 
-    private async Task RunTimerAsync()
+    private void StartQuestionState(QuestionForPlayerDto question)
+    {
+        CurrentQuestion = question;
+        selectedOptionId = null;
+        isSubmitting = false;
+        AnswerAccepted = false;
+        isTimedOut = false;
+        errorMessage = null;
+
+        var elapsed = (DateTime.UtcNow - CurrentQuestion.StartedAtUtc).TotalSeconds;
+        TimeRemaining = Math.Max(0, CurrentQuestion.TimeLimitSec - (int)elapsed);
+
+        if (TimeRemaining == 0)
+        {
+            isTimedOut = true;
+            return;
+        }
+
+        RestartTimer();
+    }
+
+    private void RestartTimer()
+    {
+        CancelTimer();
+        timerCts = new CancellationTokenSource();
+        _ = RunTimerAsync(timerCts.Token);
+    }
+
+    private void CancelTimer()
+    {
+        if (timerCts is null)
+            return;
+
+        timerCts.Cancel();
+        timerCts.Dispose();
+        timerCts = null;
+    }
+
+    private async Task RunTimerAsync(CancellationToken token)
     {
         try
         {
             while (TimeRemaining > 0 &&
                    !AnswerAccepted &&
-                   !timerCancellation.IsCancellationRequested)
+                   !token.IsCancellationRequested)
             {
-                await Task.Delay(250, timerCancellation.Token);
+                await Task.Delay(250, token);
 
-                var elapsed = (DateTime.UtcNow -
-                    CurrentQuestion.StartedAtUtc).TotalSeconds;
-
-                TimeRemaining = Math.Max(
-                    0,
-                    CurrentQuestion.TimeLimitSec - (int)elapsed);
+                var elapsed = (DateTime.UtcNow - CurrentQuestion.StartedAtUtc).TotalSeconds;
+                TimeRemaining = Math.Max(0, CurrentQuestion.TimeLimitSec - (int)elapsed);
 
                 await InvokeAsync(StateHasChanged);
             }
 
-            if (TimeRemaining == 0 && !AnswerAccepted)
+            if (TimeRemaining == 0 && !AnswerAccepted && !token.IsCancellationRequested)
             {
                 isTimedOut = true;
                 await InvokeAsync(StateHasChanged);
@@ -119,39 +172,121 @@
         }
         catch (OperationCanceledException)
         {
-            // Таймер остановлен при уничтожении компонента.
+            // Таймер остановлен при ответе, новом вопросе или выходе со страницы.
         }
     }
 
     private async Task SelectAnswer(int optionId)
     {
-        if (AnswerAccepted || isTimedOut)
+        if (AnswerAccepted || isTimedOut || isSubmitting)
             return;
 
-        var code = FakeGameConnection.Shared.CurrentRoomCode;
-
-        if (string.IsNullOrWhiteSpace(code))
+        if (string.IsNullOrWhiteSpace(RoomCode))
+        {
+            errorMessage = "Не найден код комнаты.";
             return;
+        }
 
+        isSubmitting = true;
+        errorMessage = null;
         selectedOptionId = optionId;
 
-        var result = await FakeGameConnection.Shared.SubmitAnswerAsync(code, optionId);
-
-        if (!result.Accepted)
+        try
         {
-            selectedOptionId = null;
-            AnswerAccepted = false;
-            return;
-        }
+            AnswerResult result = await GameConnection.SubmitAnswerAsync(RoomCode, optionId);
+
+            if (!result.Accepted)
+            {
+                selectedOptionId = null;
+                AnswerAccepted = false;
+                errorMessage = string.IsNullOrWhiteSpace(result.Error)
+                    ? "Ответ не принят."
+                    : result.Error;
+
+                if (string.Equals(result.Error, "Время вышло", StringComparison.OrdinalIgnoreCase))
+                {
+                    isTimedOut = true;
+                    CancelTimer();
+                }
+
+                return;
+            }
 
             AnswerAccepted = true;
-            await Task.Delay(1000);
-            Navigation.NavigateTo("/player/question-result");
+            CancelTimer();
+            await InvokeAsync(StateHasChanged);
         }
+        finally
+        {
+            isSubmitting = false;
+        }
+    }
+
+    private void HandleQuestionStarted(QuestionForPlayerDto question)
+    {
+        if (isDisposed)
+            return;
+
+        _ = InvokeAsync(() =>
+        {
+            StartQuestionState(question);
+            StateHasChanged();
+        });
+    }
+
+    private void HandlePlayerQuestionEnded(PlayerQuestionResultDto result)
+    {
+        if (isDisposed)
+            return;
+
+        CancelTimer();
+        _ = InvokeAsync(() =>
+        {
+            if (!isDisposed)
+            {
+                Navigation.NavigateTo("/player/question-result");
+            }
+        });
+    }
+
+    private void HandleGameEnded(List<LeaderboardEntryDto> leaderboard)
+    {
+        if (isDisposed)
+            return;
+
+        CancelTimer();
+        _ = InvokeAsync(() =>
+        {
+            if (!isDisposed)
+            {
+                Navigation.NavigateTo("/player/result");
+            }
+        });
+    }
+
+    private void HandleHostDisconnected()
+    {
+        if (isDisposed)
+            return;
+
+        CancelTimer();
+        _ = InvokeAsync(() =>
+        {
+            if (!isDisposed)
+            {
+                Navigation.NavigateTo("/player/join");
+            }
+        });
+    }
 
     public void Dispose()
     {
-        timerCancellation.Cancel();
-        timerCancellation.Dispose();
+        isDisposed = true;
+        CancelTimer();
+
+        GameConnection.QuestionStarted -= HandleQuestionStarted;
+        GameConnection.PlayerQuestionEnded -= HandlePlayerQuestionEnded;
+        GameConnection.GameEnded -= HandleGameEnded;
+        GameConnection.HostDisconnected -= HandleHostDisconnected;
     }
 }

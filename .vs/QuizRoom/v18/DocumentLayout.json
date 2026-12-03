@@ -3,8 +3,32 @@
   "WorkspaceRootPath": "C:\\Users\\nazkp\\source\\repos\\QuizRoom\\",
   "Documents": [
     {
-      "AbsoluteMoniker": "D:0:0:{59373681-E3F0-4CD3-97ED-82BBDB45B940}|QuizRoom\\QuizRoom.csproj|c:\\users\\nazkp\\source\\repos\\quizroom\\quizroom\\program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
-      "RelativeMoniker": "D:0:0:{59373681-E3F0-4CD3-97ED-82BBDB45B940}|QuizRoom\\QuizRoom.csproj|solutionrelative:quizroom\\program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+      "AbsoluteMoniker": "D:0:0:{9BA1F042-B519-4930-8F63-7599F666C8D7}|QuizRoom.Web\\QuizRoom.Web.csproj|c:\\users\\nazkp\\source\\repos\\quizroom\\quizroom.web\\components\\pages\\player\\question.razor||{40D31677-CBC0-4297-A9EF-89D907823A98}",
+      "RelativeMoniker": "D:0:0:{9BA1F042-B519-4930-8F63-7599F666C8D7}|QuizRoom.Web\\QuizRoom.Web.csproj|solutionrelative:quizroom.web\\components\\pages\\player\\question.razor||{40D31677-CBC0-4297-A9EF-89D907823A98}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{9BA1F042-B519-4930-8F63-7599F666C8D7}|QuizRoom.Web\\QuizRoom.Web.csproj|c:\\users\\nazkp\\source\\repos\\quizroom\\quizroom.web\\program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{9BA1F042-B519-4930-8F63-7599F666C8D7}|QuizRoom.Web\\QuizRoom.Web.csproj|solutionrelative:quizroom.web\\program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{9BA1F042-B519-4930-8F63-7599F666C8D7}|QuizRoom.Web\\QuizRoom.Web.csproj|c:\\users\\nazkp\\source\\repos\\quizroom\\quizroom.web\\components\\pages\\player\\join.razor||{40D31677-CBC0-4297-A9EF-89D907823A98}",
+      "RelativeMoniker": "D:0:0:{9BA1F042-B519-4930-8F63-7599F666C8D7}|QuizRoom.Web\\QuizRoom.Web.csproj|solutionrelative:quizroom.web\\components\\pages\\player\\join.razor||{40D31677-CBC0-4297-A9EF-89D907823A98}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{9BA1F042-B519-4930-8F63-7599F666C8D7}|QuizRoom.Web\\QuizRoom.Web.csproj|c:\\users\\nazkp\\source\\repos\\quizroom\\quizroom.web\\components\\pages\\player\\questionresult.razor||{40D31677-CBC0-4297-A9EF-89D907823A98}",
+      "RelativeMoniker": "D:0:0:{9BA1F042-B519-4930-8F63-7599F666C8D7}|QuizRoom.Web\\QuizRoom.Web.csproj|solutionrelative:quizroom.web\\components\\pages\\player\\questionresult.razor||{40D31677-CBC0-4297-A9EF-89D907823A98}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{9BA1F042-B519-4930-8F63-7599F666C8D7}|QuizRoom.Web\\QuizRoom.Web.csproj|c:\\users\\nazkp\\source\\repos\\quizroom\\quizroom.web\\services\\igameconnection.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{9BA1F042-B519-4930-8F63-7599F666C8D7}|QuizRoom.Web\\QuizRoom.Web.csproj|solutionrelative:quizroom.web\\services\\igameconnection.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{C32CBE32-9703-46BA-9434-67111B7B4693}|QuizRoom.Contracts\\QuizRoom.Contracts.csproj|c:\\users\\nazkp\\source\\repos\\quizroom\\quizroom.contracts\\contracts.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{C32CBE32-9703-46BA-9434-67111B7B4693}|QuizRoom.Contracts\\QuizRoom.Contracts.csproj|solutionrelative:quizroom.contracts\\contracts.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\nazkp\\source\\repos\\QuizRoom\\QuizRoom\\Program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:QuizRoom\\Program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     }
   ],
   "DocumentGroupContainers": [
@@ -14,11 +38,89 @@
       "DocumentGroups": [
         {
           "DockedWidth": 200,
-          "SelectedChildIndex": 0,
+          "SelectedChildIndex": 4,
           "Children": [
             {
               "$type": "Document",
+              "DocumentIndex": 1,
+              "Title": "Program.cs",
+              "DocumentMoniker": "C:\\Users\\nazkp\\source\\repos\\QuizRoom\\QuizRoom.Web\\Program.cs",
+              "RelativeDocumentMoniker": "QuizRoom.Web\\Program.cs",
+              "ToolTip": "C:\\Users\\nazkp\\source\\repos\\QuizRoom\\QuizRoom.Web\\Program.cs",
+              "RelativeToolTip": "QuizRoom.Web\\Program.cs",
+              "ViewState": "AgIAADkAAAAAAAAAAAAwwFsAAAABAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-03T16:41:28.081Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 3,
+              "Title": "QuestionResult.razor",
+              "DocumentMoniker": "C:\\Users\\nazkp\\source\\repos\\QuizRoom\\QuizRoom.Web\\Components\\Pages\\Player\\QuestionResult.razor",
+              "RelativeDocumentMoniker": "QuizRoom.Web\\Components\\Pages\\Player\\QuestionResult.razor",
+              "ToolTip": "C:\\Users\\nazkp\\source\\repos\\QuizRoom\\QuizRoom.Web\\Components\\Pages\\Player\\QuestionResult.razor",
+              "RelativeToolTip": "QuizRoom.Web\\Components\\Pages\\Player\\QuestionResult.razor",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAAAAAAeAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000759|",
+              "WhenOpened": "2026-12-03T16:28:41.951Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 4,
+              "Title": "IGameConnection.cs",
+              "DocumentMoniker": "C:\\Users\\nazkp\\source\\repos\\QuizRoom\\QuizRoom.Web\\Services\\IGameConnection.cs",
+              "RelativeDocumentMoniker": "QuizRoom.Web\\Services\\IGameConnection.cs",
+              "ToolTip": "C:\\Users\\nazkp\\source\\repos\\QuizRoom\\QuizRoom.Web\\Services\\IGameConnection.cs",
+              "RelativeToolTip": "QuizRoom.Web\\Services\\IGameConnection.cs",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAB0AAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-03T16:26:16.386Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 5,
+              "Title": "Contracts.cs",
+              "DocumentMoniker": "C:\\Users\\nazkp\\source\\repos\\QuizRoom\\QuizRoom.Contracts\\Contracts.cs",
+              "RelativeDocumentMoniker": "QuizRoom.Contracts\\Contracts.cs",
+              "ToolTip": "C:\\Users\\nazkp\\source\\repos\\QuizRoom\\QuizRoom.Contracts\\Contracts.cs",
+              "RelativeToolTip": "QuizRoom.Contracts\\Contracts.cs",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAALQAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-11-29T10:46:34.545Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
               "DocumentIndex": 0,
+              "Title": "Question.razor",
+              "DocumentMoniker": "C:\\Users\\nazkp\\source\\repos\\QuizRoom\\QuizRoom.Web\\Components\\Pages\\Player\\Question.razor",
+              "RelativeDocumentMoniker": "QuizRoom.Web\\Components\\Pages\\Player\\Question.razor",
+              "ToolTip": "C:\\Users\\nazkp\\source\\repos\\QuizRoom\\QuizRoom.Web\\Components\\Pages\\Player\\Question.razor",
+              "RelativeToolTip": "QuizRoom.Web\\Components\\Pages\\Player\\Question.razor",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAAAAAAXAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000759|",
+              "WhenOpened": "2026-11-29T10:47:49.857Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 2,
+              "Title": "Join.razor",
+              "DocumentMoniker": "C:\\Users\\nazkp\\source\\repos\\QuizRoom\\QuizRoom.Web\\Components\\Pages\\Player\\Join.razor",
+              "RelativeDocumentMoniker": "QuizRoom.Web\\Components\\Pages\\Player\\Join.razor",
+              "ToolTip": "C:\\Users\\nazkp\\source\\repos\\QuizRoom\\QuizRoom.Web\\Components\\Pages\\Player\\Join.razor",
+              "RelativeToolTip": "QuizRoom.Web\\Components\\Pages\\Player\\Join.razor",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAAAAAAHAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000759|",
+              "WhenOpened": "2026-11-29T10:47:40.64Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 6,
               "Title": "Program.cs",
               "DocumentMoniker": "C:\\Users\\nazkp\\source\\repos\\QuizRoom\\QuizRoom\\Program.cs",
               "RelativeDocumentMoniker": "QuizRoom\\Program.cs",
@@ -26,8 +128,7 @@
               "RelativeToolTip": "QuizRoom\\Program.cs",
               "ViewState": "AgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-11-10T08:49:17.86Z",
-              "EditorCaption": ""
+              "WhenOpened": "2026-11-10T08:49:17.86Z"
             }
           ]
         }
