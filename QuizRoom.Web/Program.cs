@@ -1,9 +1,11 @@
 ﻿using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.EntityFrameworkCore;
 using QuizRoom.Contracts;
 using QuizRoom.Web.Components;
+using QuizRoom.Web.Data;
 using QuizRoom.Web.Fakes;
-
-// ВНИМАНИЕ: этот файл меняет только TL. Нужна правка - пишите в чат.
+using QuizRoom.Web.Hubs;
+using QuizRoom.Web.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -12,6 +14,7 @@ builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, relo
 
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddSignalR();
+builder.Services.AddHttpContextAccessor();
 
 // Cookie-аутентификация ведущего
 builder.Services
@@ -34,15 +37,17 @@ if (useFakes)
 }
 else
 {
-    // TODO (Влад): подключить БД и реальные сервисы, например:
-    // builder.Services.AddDbContext<AppDbContext>(o => o.UseMySql(
-    //     builder.Configuration.GetConnectionString("Default"),
-    //     ServerVersion.AutoDetect(builder.Configuration.GetConnectionString("Default"))));
-    // builder.Services.AddScoped<IAuthService, AuthService>();
-    // builder.Services.AddScoped<IQuizService, QuizService>();
-    // builder.Services.AddSingleton<IRoomManager, RoomManager>();
-    throw new InvalidOperationException(
-        "Реальные сервисы ещё не подключены. Установите \"UseFakes\": true в appsettings.");
+    // База данных MySQL. Версия задана явно, чтобы приложение стартовало и без запущенной БД
+    var connectionString = builder.Configuration.GetConnectionString("Default");
+    builder.Services.AddDbContext<AppDbContext>(o =>
+        o.UseMySql(connectionString, new MySqlServerVersion(new Version(8, 0, 36))));
+
+    builder.Services.AddScoped<IAuthService, AuthService>();
+    builder.Services.AddScoped<IQuizService, QuizService>();
+
+    // Игровое ядро и помощник хаба хранят состояние комнат, поэтому Singleton
+    builder.Services.AddSingleton<IRoomManager, RoomManager>();
+    builder.Services.AddSingleton<GameBroadcaster>();
 }
 
 var app = builder.Build();
@@ -60,6 +65,9 @@ app.UseAuthorization();
 app.UseAntiforgery();
 
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
-// TODO (Влад): app.MapHub<QuizHub>("/hubs/quiz");
+
+// Хаб игры работает только на реальных сервисах (в режиме заглушек его заменяет FakeGameConnection)
+if (!useFakes)
+    app.MapHub<GameHub>("/hubs/game");
 
 app.Run();
