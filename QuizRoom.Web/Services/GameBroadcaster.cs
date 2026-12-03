@@ -14,9 +14,8 @@ public class GameBroadcaster
     /// <summary>Служебное состояние комнаты на стороне хаба.</summary>
     private sealed class RoomRuntime
     {
-        public string HostConnectionId { get; init; } = "";
-        public bool Started { get; set; }                 // вызван StartGame
-        public CancellationTokenSource? Timer { get; set; } // не null, пока идёт вопрос
+        public bool Started { get; set; }                    // вызван StartGame
+        public CancellationTokenSource? Timer { get; set; }  // не null, пока идёт вопрос
     }
 
     private readonly ConcurrentDictionary<string, RoomRuntime> _runtime = new();
@@ -38,13 +37,8 @@ public class GameBroadcaster
     /// <summary>Имя группы ведущего.</summary>
     public static string HostGroup(string code) => $"host:{code}";
 
-    /// <summary>Запоминает, какое соединение владеет комнатой.</summary>
-    public void RegisterRoom(string code, string hostConnectionId) =>
-        _runtime[code] = new RoomRuntime { HostConnectionId = hostConnectionId };
-
-    /// <summary>Проверка: соединение - ведущий этой комнаты.</summary>
-    public bool IsHost(string code, string connectionId) =>
-        _runtime.TryGetValue(code ?? "", out var rt) && rt.HostConnectionId == connectionId;
+    /// <summary>Запоминает новую комнату.</summary>
+    public void RegisterRoom(string code) => _runtime[code] = new RoomRuntime();
 
     /// <summary>Игра начата (после этого можно переходить к вопросам).</summary>
     public void MarkStarted(string code)
@@ -52,10 +46,11 @@ public class GameBroadcaster
         if (_runtime.TryGetValue(code, out var rt)) rt.Started = true;
     }
 
-    /// <summary>Забывает комнату и останавливает её таймер (ведущий ушёл).</summary>
+    /// <summary>Забывает комнату и останавливает её таймер.</summary>
     public void RemoveRoom(string code)
     {
-        if (_runtime.TryRemove(code, out var rt)) rt.Timer?.Cancel();
+        if (_runtime.TryRemove(code, out var rt))
+            lock (rt) rt.Timer?.Cancel();
     }
 
     /// <summary>
@@ -64,18 +59,22 @@ public class GameBroadcaster
     /// </summary>
     public async Task StartNextQuestionAsync(string code)
     {
-        if (!_runtime.TryGetValue(code ?? "", out var rt) || !rt.Started || rt.Timer != null)
-            return;
+        code ??= "";
+        if (!_runtime.TryGetValue(code, out var rt)) return;
 
-        var question = _rooms.StartNextQuestion(code);
+        QuestionForPlayerDto? question;
+        lock (rt)   // чтобы двойной клик по «Следующий вопрос» не завершил игру
+        {
+            if (!rt.Started || rt.Timer != null) return;
+            question = _rooms.StartNextQuestion(code);
+            if (question != null) StartTimer(code, rt, question.TimeLimitSec);
+        }
+
         if (question is null)
         {
             await FinishGameAsync(code);
             return;
         }
-
-        // Таймер запускаем до рассылки, чтобы повторный NextQuestion не прошёл
-        StartTimer(code, rt, question.TimeLimitSec);
 
         await _hub.Clients.Group(RoomGroup(code)).QuestionStarted(question);
         var (answered, total) = _rooms.GetAnswerCount(code);
@@ -87,8 +86,11 @@ public class GameBroadcaster
     {
         if (_runtime.TryGetValue(code, out var rt))
         {
-            rt.Timer?.Cancel();
-            rt.Timer = null;
+            lock (rt)
+            {
+                rt.Timer?.Cancel();
+                rt.Timer = null;
+            }
         }
 
         var closure = _rooms.CloseQuestion(code);   // повторный вызов вернёт null
@@ -97,8 +99,6 @@ public class GameBroadcaster
         await _hub.Clients.Group(HostGroup(code)).HostQuestionEnded(closure.ForHost);
         foreach (var (connectionId, result) in closure.ForPlayers)
             await _hub.Clients.Client(connectionId).PlayerQuestionEnded(result);
-
-        _log.LogInformation("Вопрос в комнате {Code} закрыт", code);
     }
 
     /// <summary>Завершает игру и рассылает итоговый рейтинг.</summary>
@@ -109,10 +109,14 @@ public class GameBroadcaster
         await _hub.Clients.Group(RoomGroup(code)).GameEnded(board);
     }
 
-    /// <summary>Если во время вопроса все оставшиеся игроки ответили, закрывает вопрос.</summary>
+    /// <summary>Если во время вопроса ответили все, закрывает вопрос досрочно.</summary>
     public async Task CloseIfAllAnsweredAsync(string code)
     {
-        if (!_runtime.TryGetValue(code, out var rt) || rt.Timer == null) return;
+        if (!_runtime.TryGetValue(code, out var rt)) return;
+        bool running;
+        lock (rt) running = rt.Timer != null;
+        if (!running) return;
+
         var (answered, total) = _rooms.GetAnswerCount(code);
         if (total > 0 && answered >= total)
             await CloseQuestionAsync(code);

@@ -1,0 +1,360 @@
+﻿@page "/host/quizzes/{QuizId:int}/play"
+@layout HostEmptyLayout
+@rendermode InteractiveServer
+@implements IAsyncDisposable
+@using QuizRoom.Contracts
+@inject IAuthService AuthService
+@inject IQuizService QuizService
+@inject NavigationManager Navigation
+
+<PageTitle>Вопрос @(currentQuestion?.Index ?? 1) — QuizRoom</PageTitle>
+
+<div class="question-page">
+    @if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="center-box">
+            <div class="error-banner" role="alert">@errorMessage</div>
+            <button type="button" class="btn-secondary" @onclick="GoToQuizzes">К списку викторин</button>
+        </div>
+    }
+    else if (currentQuestion is null)
+    {
+        <div class="center-box">
+            <p class="loading-text">Загрузка вопроса...</p>
+        </div>
+    }
+    else
+    {
+        <header class="question-topbar">
+            <div class="progress-badge">
+                Вопрос @currentQuestion.Index из @currentQuestion.Total
+            </div>
+
+            <div class="timer-badge @(remainingSeconds <= 5 && !isQuestionEnded ? "timer-danger" : "")">
+                @(isQuestionEnded ? "Время вышло" : $"{remainingSeconds} сек")
+            </div>
+
+            <div class="answers-counter">
+                Ответили: <strong>@answeredCount</strong> из <strong>@totalPlayers</strong>
+            </div>
+        </header>
+
+        <main class="question-stage">
+            <div class="question-card">
+                <h1 class="question-text">@currentQuestion.Text</h1>
+            </div>
+
+            <div class="options-grid">
+                @for (int i = 0; i < currentQuestion.Options.Count; i++)
+                {
+                    var option = currentQuestion.Options[i];
+
+                    string cardModifier = "";
+                    if (isQuestionEnded && questionResult is not null)
+                    {
+                        cardModifier = option.Id == questionResult.CorrectOptionId
+                            ? "option-correct"
+                            : "option-wrong";
+                    }
+
+                    <div class="option-card option-color-@i @cardModifier">
+                        <div class="option-main">
+                            <span class="option-letter">@GetOptionLetter(i)</span>
+                            <span class="option-text">@option.Text</span>
+                        </div>
+
+                        @if (isQuestionEnded && questionResult is not null && option.Id == questionResult.CorrectOptionId)
+                        {
+                            <div class="option-stats">
+                                <span class="correct-tag">Верный ответ</span>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+
+            @if (isQuestionEnded && questionResult is not null && questionResult.TopLeaderboard.Count > 0)
+            {
+                <section class="mini-leaderboard-card">
+                    <h2 class="mini-leaderboard-title">Краткий рейтинг</h2>
+                    <div class="mini-leaderboard-list">
+                        @foreach (var entry in questionResult.TopLeaderboard)
+                        {
+                            <div class="mini-leaderboard-row">
+                                <span class="mini-rank">@entry.Rank</span>
+                                <span class="mini-nick">@entry.Nick</span>
+                                <span class="mini-score">@entry.Score очк.</span>
+                            </div>
+                        }
+                    </div>
+                </section>
+            }
+        </main>
+
+        <footer class="question-footer">
+            @if (IsLastQuestion)
+            {
+                <button type="button"
+                        class="btn-primary-action"
+                        @onclick="EndGameAsync"
+                        disabled="@(!isQuestionEnded)">
+                    Завершить игру
+                </button>
+            }
+            else
+            {
+                <button type="button"
+                        class="btn-secondary-action"
+                        @onclick="EndGameAsync">
+                    Завершить игру
+                </button>
+
+                <button type="button"
+                        class="btn-primary-action"
+                        @onclick="NextQuestionAsync"
+                        disabled="@(!isQuestionEnded)">
+                    Следующий вопрос
+                </button>
+            }
+        </footer>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public int QuizId { get; set; }
+
+    [SupplyParameterFromQuery(Name = "code")]
+    public string? RoomCodeQuery { get; set; }
+
+    private FakeGameConnection? connection;
+    private string roomCode = string.Empty;
+
+    private QuestionForPlayerDto? currentQuestion;
+    private HostQuestionResultDto? questionResult;
+
+    private int remainingSeconds;
+    private int answeredCount;
+    private int totalPlayers;
+    private bool isQuestionEnded;
+
+    private string? errorMessage;
+    private PeriodicTimer? timer;
+    private CancellationTokenSource? timerCts;
+
+    private bool IsLastQuestion =>
+        currentQuestion is not null && currentQuestion.Index >= currentQuestion.Total;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthService.CurrentHostId is not int hostId)
+        {
+            Navigation.NavigateTo("/host/auth");
+            return;
+        }
+
+        connection = new FakeGameConnection(QuizService);
+        connection.QuestionStarted += OnQuestionStarted;
+        connection.AnswerCountChanged += OnAnswerCountChanged;
+        connection.HostQuestionEnded += OnHostQuestionEnded;
+        connection.GameEnded += OnGameEnded;
+
+        if (!string.IsNullOrWhiteSpace(RoomCodeQuery) && connection.Attach(RoomCodeQuery))
+        {
+            roomCode = RoomCodeQuery;
+        }
+        else
+        {
+            // Fallback для прямого открытия страницы в режиме отладки
+            CreateRoomResult createResult = await connection.CreateRoomAsync(hostId, QuizId);
+            if (!createResult.Success || string.IsNullOrEmpty(createResult.RoomCode))
+            {
+                errorMessage = createResult.Error ?? "Викторина без вопросов";
+                return;
+            }
+
+            roomCode = createResult.RoomCode;
+            for (int i = 0; i < 4; i++)
+            {
+                connection.SimulateJoinPlayer(roomCode);
+            }
+
+            await connection.StartGameAsync(roomCode);
+        }
+
+        ApplySnapshot(connection.GetSnapshot(roomCode));
+        StartTimerLoop();
+    }
+
+    private void ApplySnapshot(FakeRoomSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            return;
+        }
+
+        totalPlayers = snapshot.TotalPlayers;
+        answeredCount = snapshot.AnsweredCount;
+
+        if (snapshot.Status == RoomStatus.Finished)
+        {
+            Navigation.NavigateTo($"/host/quizzes/{QuizId}/results?code={roomCode}");
+            return;
+        }
+
+        if (snapshot.CurrentQuestion is not null)
+        {
+            currentQuestion = snapshot.CurrentQuestion;
+            UpdateRemainingSeconds();
+        }
+
+        if (snapshot.Status == RoomStatus.QuestionResults && snapshot.LastQuestionResult is not null)
+        {
+            questionResult = snapshot.LastQuestionResult;
+            isQuestionEnded = true;
+            remainingSeconds = 0;
+        }
+    }
+
+    private void OnQuestionStarted(QuestionForPlayerDto question)
+    {
+        _ = InvokeAsync(() =>
+        {
+            currentQuestion = question;
+            questionResult = null;
+            isQuestionEnded = false;
+            answeredCount = 0;
+            UpdateRemainingSeconds();
+            StateHasChanged();
+        });
+    }
+
+    private void OnAnswerCountChanged(int answered, int total)
+    {
+        _ = InvokeAsync(() =>
+        {
+            answeredCount = answered;
+            totalPlayers = total;
+            StateHasChanged();
+        });
+    }
+
+    private void OnHostQuestionEnded(HostQuestionResultDto result)
+    {
+        _ = InvokeAsync(() =>
+        {
+            questionResult = result;
+            answeredCount = result.AnsweredCount;
+            totalPlayers = result.TotalPlayers;
+            isQuestionEnded = true;
+            remainingSeconds = 0;
+            StateHasChanged();
+        });
+    }
+
+    private void OnGameEnded(List<LeaderboardEntryDto> finalLeaderboard)
+    {
+        _ = InvokeAsync(() =>
+        {
+            Navigation.NavigateTo($"/host/quizzes/{QuizId}/results?code={roomCode}");
+        });
+    }
+
+    private void StartTimerLoop()
+    {
+        timerCts = new CancellationTokenSource();
+        timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
+        var token = timerCts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (await timer.WaitForNextTickAsync(token))
+                {
+                    if (isQuestionEnded || currentQuestion is null)
+                    {
+                        continue;
+                    }
+
+                    int previous = remainingSeconds;
+                    UpdateRemainingSeconds();
+
+                    if (remainingSeconds != previous)
+                    {
+                        await InvokeAsync(StateHasChanged);
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }, token);
+    }
+
+    private void UpdateRemainingSeconds()
+    {
+        if (currentQuestion is null)
+        {
+            return;
+        }
+
+        double elapsed = (DateTime.UtcNow - currentQuestion.StartedAtUtc).TotalSeconds;
+        remainingSeconds = Math.Max(0, (int)Math.Ceiling(currentQuestion.TimeLimitSec - elapsed));
+    }
+
+    private async Task NextQuestionAsync()
+    {
+        if (connection is null || !isQuestionEnded || IsLastQuestion)
+        {
+            return;
+        }
+
+        await connection.NextQuestionAsync(roomCode);
+    }
+
+    private async Task EndGameAsync()
+    {
+        if (connection is null)
+        {
+            Navigation.NavigateTo($"/host/quizzes/{QuizId}/results?code={roomCode}");
+            return;
+        }
+
+        await connection.EndGameAsync(roomCode);
+    }
+
+    private void GoToQuizzes()
+    {
+        Navigation.NavigateTo("/host/quizzes");
+    }
+
+    private static string GetOptionLetter(int index) => index switch
+    {
+        0 => "A",
+        1 => "B",
+        2 => "C",
+        3 => "D",
+        _ => (index + 1).ToString()
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        if (timerCts is not null)
+        {
+            await timerCts.CancelAsync();
+            timerCts.Dispose();
+        }
+
+        timer?.Dispose();
+
+        if (connection is not null)
+        {
+            connection.QuestionStarted -= OnQuestionStarted;
+            connection.AnswerCountChanged -= OnAnswerCountChanged;
+            connection.HostQuestionEnded -= OnHostQuestionEnded;
+            connection.GameEnded -= OnGameEnded;
+            await connection.DisposeAsync();
+        }
+    }
+}

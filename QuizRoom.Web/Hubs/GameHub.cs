@@ -1,5 +1,4 @@
-﻿using System.Security.Claims;
-using Microsoft.AspNetCore.SignalR;
+﻿using Microsoft.AspNetCore.SignalR;
 using QuizRoom.Contracts;
 using QuizRoom.Web.Services;
 
@@ -7,31 +6,31 @@ namespace QuizRoom.Web.Hubs;
 
 /// <summary>
 /// SignalR-хаб игры (адрес /hubs/game). Группы: room:{code} - все участники и ведущий,
-/// host:{code} - только ведущий. Методы ведущего работают только для владельца комнаты.
+/// host:{code} - только ведущий. Хаб без [Authorize]: hostId передаёт серверная страница,
+/// права на управление комнатой проверяются через IRoomManager.IsHost по connectionId.
 /// </summary>
 public class GameHub : Hub<IQuizHubClient>, IQuizHubServer
 {
     private readonly IRoomManager _rooms;
     private readonly GameBroadcaster _game;
+    private readonly ILogger<GameHub> _log;
 
-    public GameHub(IRoomManager rooms, GameBroadcaster game)
+    public GameHub(IRoomManager rooms, GameBroadcaster game, ILogger<GameHub> log)
     {
         _rooms = rooms;
         _game = game;
+        _log = log;
     }
 
     // ---------------- Ведущий ----------------
 
-    /// <summary>Создаёт комнату. Id ведущего берётся из cookie-аутентификации.</summary>
-    public async Task<CreateRoomResult> CreateRoom(int quizId)
+    /// <summary>Создаёт комнату по своей викторине. Ведущий входит в обе группы.</summary>
+    public async Task<CreateRoomResult> CreateRoom(int hostId, int quizId)
     {
-        // Без cookie hostId = 0: комната не создастся (викторина не найдена)
-        var hostId = int.TryParse(Context.User?.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : 0;
-
         var result = await _rooms.CreateRoomAsync(hostId, Context.ConnectionId, quizId);
         if (result.Success && result.RoomCode is { } code)
         {
-            _game.RegisterRoom(code, Context.ConnectionId);
+            _game.RegisterRoom(code);
             await Groups.AddToGroupAsync(Context.ConnectionId, GameBroadcaster.RoomGroup(code));
             await Groups.AddToGroupAsync(Context.ConnectionId, GameBroadcaster.HostGroup(code));
         }
@@ -41,7 +40,7 @@ public class GameHub : Hub<IQuizHubClient>, IQuizHubServer
     /// <summary>Начало игры. false, если нет игроков или вызвал не владелец.</summary>
     public async Task<bool> StartGame(string roomCode)
     {
-        if (!_game.IsHost(roomCode, Context.ConnectionId)) return false;
+        if (!_rooms.IsHost(roomCode, Context.ConnectionId)) return false;
         if (!_rooms.StartGame(roomCode, Context.ConnectionId)) return false;
 
         _game.MarkStarted(roomCode);
@@ -52,38 +51,29 @@ public class GameHub : Hub<IQuizHubClient>, IQuizHubServer
     /// <summary>Следующий вопрос. После последнего вопроса сервер сам шлёт GameEnded.</summary>
     public async Task NextQuestion(string roomCode)
     {
-        if (!_game.IsHost(roomCode, Context.ConnectionId)) return;
+        if (!_rooms.IsHost(roomCode, Context.ConnectionId)) return;
         await _game.StartNextQuestionAsync(roomCode);
     }
 
     /// <summary>Досрочное завершение игры.</summary>
     public async Task EndGame(string roomCode)
     {
-        if (!_game.IsHost(roomCode, Context.ConnectionId)) return;
+        if (!_rooms.IsHost(roomCode, Context.ConnectionId)) return;
         await _game.FinishGameAsync(roomCode);
     }
 
     // ---------------- Игрок ----------------
 
-    /// <summary>Вход игрока. При успехе всей группе уходит PlayerJoined.</summary>
+    /// <summary>Вход игрока. При успехе ведущему уходит PlayerJoined.</summary>
     public async Task<JoinResult> JoinRoom(string roomCode, string nick)
     {
         var result = _rooms.JoinRoom(roomCode, nick, Context.ConnectionId);
         if (result.Success)
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, GameBroadcaster.RoomGroup(roomCode));
-            var (_, total) = _rooms.GetAnswerCount(roomCode);   // всего подключённых игроков
-            await Clients.Group(GameBroadcaster.RoomGroup(roomCode)).PlayerJoined(nick.Trim(), total);
+            var (_, total) = _rooms.GetAnswerCount(roomCode);   // всего игроков в комнате
+            await Clients.Group(GameBroadcaster.HostGroup(roomCode)).PlayerJoined(nick.Trim(), total);
         }
-        return result;
-    }
-
-    /// <summary>Возврат игрока по нику после обрыва связи.</summary>
-    public async Task<RejoinResult> RejoinRoom(string roomCode, string nick)
-    {
-        var result = _rooms.RejoinRoom(roomCode, nick, Context.ConnectionId);
-        if (result.Success)
-            await Groups.AddToGroupAsync(Context.ConnectionId, GameBroadcaster.RoomGroup(roomCode));
         return result;
     }
 
@@ -103,26 +93,20 @@ public class GameHub : Hub<IQuizHubClient>, IQuizHubServer
     // ---------------- Отключение ----------------
 
     /// <summary>
-    /// Ведущий ушёл: игра завершается (HostDisconnected). Игрок ушёл: PlayerLeft;
-    /// если он был последним неответившим, вопрос закрывается.
+    /// Ведущий ушёл: игрокам уходит HostDisconnected, комната удалена.
+    /// Игрок ушёл: остаётся в комнате (переподключение вне ТЗ).
     /// </summary>
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
-        var result = _rooms.HandleDisconnect(Context.ConnectionId);
-        if (result is not null)
+        var hostCode = _rooms.HandleDisconnect(Context.ConnectionId);
+        if (hostCode is not null)
         {
-            var group = GameBroadcaster.RoomGroup(result.Code);
-            if (result.WasHost)
-            {
-                _game.RemoveRoom(result.Code);
-                await Clients.Group(group).HostDisconnected();
-            }
-            else if (result.Nick is not null)
-            {
-                await Clients.Group(group).PlayerLeft(result.Nick, result.TotalPlayers);
-                await _game.CloseIfAllAnsweredAsync(result.Code);
-            }
+            _game.RemoveRoom(hostCode);
+            await Clients.Group(GameBroadcaster.RoomGroup(hostCode)).HostDisconnected();
         }
+        if (exception is not null)
+            _log.LogWarning(exception, "Соединение SignalR {ConnectionId} закрыто с ошибкой", Context.ConnectionId);
+
         await base.OnDisconnectedAsync(exception);
     }
 }

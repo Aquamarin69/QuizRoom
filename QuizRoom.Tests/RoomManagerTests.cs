@@ -103,21 +103,12 @@ public class RoomManagerTests
     }
 
     [Fact]
-    public void Rejoin_by_nick_gives_new_connection_and_current_question()
+    public void IsHost_is_true_only_for_host_connection()
     {
         var (rm, code) = NewRoom();
-        rm.JoinRoom(code, "Анна", "c1");
-        rm.StartGame(code, "host");
-        rm.StartNextQuestion(code);
-
-        var result = rm.RejoinRoom(code, "анна", "c-new");
-
-        Assert.True(result.Success);
-        Assert.Equal(RoomStatus.Question, result.Status);
-        Assert.NotNull(result.CurrentQuestion);
-        Assert.False(result.AlreadyAnswered);
-        // Новый connectionId работает: ответ принимается
-        Assert.True(rm.SubmitAnswer(code, "c-new", 1, DateTime.UtcNow).Accepted);
+        Assert.True(rm.IsHost(code, "host"));
+        Assert.False(rm.IsHost(code, "другой"));
+        Assert.False(rm.IsHost("000000", "host"));
     }
 
     [Fact]
@@ -157,7 +148,7 @@ public class RoomManagerTests
     }
 
     [Fact]
-    public void CloseQuestion_returns_answers_per_option_and_player_results()
+    public void CloseQuestion_returns_host_and_player_results()
     {
         var (rm, code) = NewRoom();
         rm.JoinRoom(code, "Анна", "c1");
@@ -170,8 +161,8 @@ public class RoomManagerTests
         var closure = rm.CloseQuestion(code)!;
 
         Assert.Equal(1, closure.ForHost.CorrectOptionId);
-        Assert.Equal(1, closure.ForHost.AnswersPerOption.Single(o => o.OptionId == 1).Count);
-        Assert.Equal(1, closure.ForHost.AnswersPerOption.Single(o => o.OptionId == 2).Count);
+        Assert.Equal(2, closure.ForHost.AnsweredCount);
+        Assert.Equal(2, closure.ForHost.TotalPlayers);
         Assert.True(closure.ForPlayers["c1"].IsCorrect);
         Assert.True(closure.ForPlayers["c1"].PointsEarned >= 500);
         Assert.False(closure.ForPlayers["c2"].IsCorrect);
@@ -216,23 +207,7 @@ public class RoomManagerTests
     }
 
     [Fact]
-    public void Disconnect_in_lobby_removes_player()
-    {
-        var (rm, code) = NewRoom();
-        rm.JoinRoom(code, "Анна", "c1");
-        rm.JoinRoom(code, "Борис", "c2");
-
-        var result = rm.HandleDisconnect("c1")!;
-
-        Assert.False(result.WasHost);
-        Assert.Equal("Анна", result.Nick);
-        Assert.Equal(1, result.TotalPlayers);
-        // Ник освободился
-        Assert.True(rm.JoinRoom(code, "Анна", "c3").Success);
-    }
-
-    [Fact]
-    public void Disconnect_in_game_keeps_player_but_not_in_answer_count()
+    public void Player_disconnect_keeps_player_in_room()
     {
         var (rm, code) = NewRoom();
         rm.JoinRoom(code, "Анна", "c1");
@@ -240,22 +215,19 @@ public class RoomManagerTests
         rm.StartGame(code, "host");
         rm.StartNextQuestion(code);
 
-        rm.HandleDisconnect("c2");
-
-        Assert.Equal((0, 1), rm.GetAnswerCount(code));   // Борис не входит в счётчик
-        Assert.True(rm.RejoinRoom(code, "Борис", "c2-new").Success);   // но вернуться может
-        Assert.Equal((0, 2), rm.GetAnswerCount(code));
+        Assert.Null(rm.HandleDisconnect("c2"));          // игрок ушёл: код комнаты не возвращается
+        Assert.Equal((0, 2), rm.GetAnswerCount(code));   // но в счётчике остаётся
     }
 
     [Fact]
-    public void Host_disconnect_ends_game_and_removes_room()
+    public void Host_disconnect_returns_code_and_removes_room()
     {
         var (rm, code) = NewRoom();
         rm.JoinRoom(code, "Анна", "c1");
 
-        var result = rm.HandleDisconnect("host")!;
+        var closedCode = rm.HandleDisconnect("host");
 
-        Assert.True(result.WasHost);
+        Assert.Equal(code, closedCode);
         Assert.Equal("Комната не найдена", rm.JoinRoom(code, "Борис", "c2").Error);
     }
 }
