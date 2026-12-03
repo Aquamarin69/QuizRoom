@@ -1,6 +1,7 @@
 ﻿@page "/host/quizzes/{QuizId:int}/results"
 @layout HostEmptyLayout
 @rendermode InteractiveServer
+@implements IAsyncDisposable
 @using QuizRoom.Contracts
 @inject IAuthService AuthService
 @inject IQuizService QuizService
@@ -90,8 +91,9 @@
                 }
             </section>
 
+            @* TODO: После слияния PR Ксении (feature/player-leaderboard) в develop можно заменить на общий <Leaderboard Entries="leaderboard" IsProjector="true" /> *@
             <section class="leaderboard-section">
-                <h2 class="leaderboard-title">Общий рейтинг</h2>
+                <h2 class="leaderboard-title">Таблица рейтинга</h2>
 
                 <div class="leaderboard-list">
                     @foreach (var entry in leaderboard)
@@ -118,9 +120,13 @@
     [Parameter]
     public int QuizId { get; set; }
 
+    [SupplyParameterFromQuery(Name = "code")]
+    public string? RoomCodeQuery { get; set; }
+
     [SupplyParameterFromQuery(Name = "players")]
     public int? PlayersQuery { get; set; }
 
+    private FakeGameConnection? connection;
     private string quizTitle = string.Empty;
     private List<LeaderboardEntryDto> leaderboard = new();
     private List<LeaderboardEntryDto> firstPlace = new();
@@ -141,6 +147,27 @@
             quizTitle = quiz.Title;
         }
 
+        if (!string.IsNullOrWhiteSpace(RoomCodeQuery))
+        {
+            connection = new FakeGameConnection(QuizService);
+            connection.GameEnded += OnGameEnded;
+
+            if (connection.Attach(RoomCodeQuery))
+            {
+                FakeRoomSnapshot? snapshot = connection.GetSnapshot(RoomCodeQuery);
+                if (snapshot is not null && !string.IsNullOrEmpty(snapshot.QuizTitle))
+                {
+                    quizTitle = snapshot.QuizTitle;
+                }
+
+                if (snapshot?.FinalLeaderboard is { Count: > 0 } finalEntries)
+                {
+                    ApplyLeaderboard(finalEntries);
+                    return;
+                }
+            }
+        }
+
         if (PlayersQuery == 1)
         {
             LoadSinglePlayerScenario();
@@ -149,6 +176,15 @@
         {
             LoadNormalScenario();
         }
+    }
+
+    private void OnGameEnded(List<LeaderboardEntryDto> finalEntries)
+    {
+        _ = InvokeAsync(() =>
+        {
+            ApplyLeaderboard(finalEntries);
+            StateHasChanged();
+        });
     }
 
     private void LoadNormalScenario()
@@ -214,25 +250,25 @@
         }
     }
 
-    private string GetRankRowClass(int rank)
+    private string GetRankRowClass(int rank) => rank switch
     {
-        if (rank == 1)
-        {
-            return "row-first";
-        }
-        if (rank == 2)
-        {
-            return "row-second";
-        }
-        if (rank == 3)
-        {
-            return "row-third";
-        }
-        return string.Empty;
-    }
+        1 => "row-first",
+        2 => "row-second",
+        3 => "row-third",
+        _ => string.Empty
+    };
 
     private void GoToQuizzes()
     {
         Navigation.NavigateTo("/host/quizzes");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (connection is not null)
+        {
+            connection.GameEnded -= OnGameEnded;
+            await connection.DisposeAsync();
+        }
     }
 }
