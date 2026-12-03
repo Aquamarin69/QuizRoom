@@ -2,7 +2,8 @@
 using QuizRoom.Contracts;
 using QuizRoom.Web.Components;
 using QuizRoom.Web.Fakes;
-using QuizRoom.Web.Services;
+
+// ВНИМАНИЕ: этот файл меняет только TL. Нужна правка - пишите в чат.
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -30,14 +31,16 @@ if (useFakes)
 {
     builder.Services.AddScoped<IAuthService, FakeAuthService>();
     builder.Services.AddSingleton<IQuizService, FakeQuizService>();
-
-    // Временная заглушка IGameConnection, пока не готов полноценный FakeGameConnection
-    builder.Services.AddScoped<IGameConnection, StubGameConnection>();
 }
 else
 {
-    // TODO (Влад): подключить БД, реальные сервисы, IRoomManager и HubGameConnection
-    // builder.Services.AddScoped<IGameConnection, HubGameConnection>();
+    // TODO (Влад): подключить БД и реальные сервисы, например:
+    // builder.Services.AddDbContext<AppDbContext>(o => o.UseMySql(
+    //     builder.Configuration.GetConnectionString("Default"),
+    //     ServerVersion.AutoDetect(builder.Configuration.GetConnectionString("Default"))));
+    // builder.Services.AddScoped<IAuthService, AuthService>();
+    // builder.Services.AddScoped<IQuizService, QuizService>();
+    // builder.Services.AddSingleton<IRoomManager, RoomManager>();
     throw new InvalidOperationException(
         "Реальные сервисы ещё не подключены. Установите \"UseFakes\": true в appsettings.");
 }
@@ -57,36 +60,6 @@ app.UseAuthorization();
 app.UseAntiforgery();
 
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
-// TODO (Влад): app.MapHub<QuizHub>("/hubs/game");
+// TODO (Влад): app.MapHub<QuizHub>("/hubs/quiz");
 
 app.Run();
-
-public sealed class StubGameConnection : IGameConnection
-{
-    public Task<CreateRoomResult> CreateRoomAsync(int quizId) =>
-        Task.FromResult(new CreateRoomResult(false, null, "Не реализовано"));
-
-    public Task<bool> StartGameAsync(string roomCode) =>
-        Task.FromResult(false);
-
-    public Task NextQuestionAsync(string roomCode) =>
-        Task.CompletedTask;
-
-    public Task EndGameAsync(string roomCode) =>
-        Task.CompletedTask;
-
-    public Task<JoinResult> JoinRoomAsync(string roomCode, string nick) =>
-        Task.FromResult(new JoinResult(false, "Сервис подключения пока не настроен"));
-
-    public Task<AnswerResult> SubmitAnswerAsync(string roomCode, int optionId) =>
-        Task.FromResult(new AnswerResult(false, "Сервис подключения пока не настроен"));
-
-    public event Action<string, int>? PlayerJoined;
-    public event Action<int, int>? AnswerCountChanged;
-    public event Action<HostQuestionResultDto>? HostQuestionEnded;
-    public event Action? GameStarted;
-    public event Action<QuestionForPlayerDto>? QuestionStarted;
-    public event Action<List<LeaderboardEntryDto>>? GameEnded;
-    public event Action? HostDisconnected;
-    public event Action<PlayerQuestionResultDto>? PlayerQuestionEnded;
-}
