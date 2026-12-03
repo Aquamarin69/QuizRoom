@@ -37,32 +37,30 @@ public class RoomManager : IRoomManager
     private sealed class Player
     {
         public string Nick { get; init; } = "";
-        public string ConnectionId { get; set; } = "";
-        public bool Connected { get; set; } = true;      // false, если связь потеряна во время игры
+        public string ConnectionId { get; init; } = "";
         public int Score { get; set; }
-        public int? AnswerOptionId { get; set; }          // ответ на текущий вопрос
-        public DateTime? AnsweredAtUtc { get; set; }      // серверное время ответа
-        public PlayerQuestionResultDto? LastResult { get; set; }  // итог последнего вопроса (для возврата в игру)
+        public int? AnswerOptionId { get; set; }       // ответ на текущий вопрос
+        public DateTime? AnsweredAtUtc { get; set; }   // серверное время ответа
     }
 
     private sealed class Room
     {
         public object Lock { get; } = new();
         public string Code { get; init; } = "";
+        public int QuizId { get; init; }
         public int HostId { get; init; }
         public string HostConnectionId { get; init; } = "";
         public List<GameQuestion> Questions { get; init; } = new();
         public List<Player> Players { get; } = new();
         public RoomStatus Status { get; set; } = RoomStatus.Lobby;
-        public bool GameStarted { get; set; }             // после старта вход закрыт
+        public bool GameStarted { get; set; }          // после старта вход закрыт
         public int CurrentIndex { get; set; } = -1;
         public DateTime QuestionStartedUtc { get; set; }
-        public DateTime LastActivityUtc { get; set; } = DateTime.UtcNow;
     }
 
     // ---------- Создание комнаты ----------
 
-    /// <summary>Создаёт комнату: только своя викторина, без вопросов отклоняется.</summary>
+    /// <summary>Создаёт комнату: только своя викторина, пустая отклоняется.</summary>
     public async Task<CreateRoomResult> CreateRoomAsync(int hostId, string hostConnectionId, int quizId)
     {
         using var scope = _scopeFactory.CreateScope();
@@ -75,9 +73,15 @@ public class RoomManager : IRoomManager
             .FirstOrDefaultAsync(q => q.Id == quizId && q.HostId == hostId);
 
         if (quiz is null)
+        {
+            _log.LogWarning("Ведущий {HostId} не смог запустить викторину {QuizId}: не найдена", hostId, quizId);
             return new CreateRoomResult(false, null, "Викторина не найдена");
+        }
         if (quiz.Questions.Count == 0)
+        {
+            _log.LogInformation("Ведущий {HostId}: викторина {QuizId} без вопросов", hostId, quizId);
             return new CreateRoomResult(false, null, "Викторина без вопросов");
+        }
 
         var questions = quiz.Questions
             .OrderBy(x => x.OrderNum)
@@ -87,12 +91,12 @@ public class RoomManager : IRoomManager
                     .ToList()))
             .ToList();
 
-        var code = CreateRoom(hostId, hostConnectionId, questions);
+        var code = CreateRoom(hostId, hostConnectionId, questions, quizId);
         return new CreateRoomResult(true, code, null);
     }
 
     /// <summary>Создаёт комнату из готового списка вопросов (без БД; используется и в тестах).</summary>
-    public string CreateRoom(int hostId, string hostConnectionId, List<GameQuestion> questions)
+    public string CreateRoom(int hostId, string hostConnectionId, List<GameQuestion> questions, int quizId = 0)
     {
         while (true)
         {
@@ -100,13 +104,15 @@ public class RoomManager : IRoomManager
             var room = new Room
             {
                 Code = code,
+                QuizId = quizId,
                 HostId = hostId,
                 HostConnectionId = hostConnectionId,
                 Questions = questions
             };
             if (_rooms.TryAdd(code, room))
             {
-                _log.LogInformation("Создана комната {Code}", code);
+                _log.LogInformation("Запущена комната {Code}, викторина {QuizId}, вопросов: {Count}",
+                    code, quizId, questions.Count);
                 return code;
             }
         }
@@ -118,58 +124,40 @@ public class RoomManager : IRoomManager
     public JoinResult JoinRoom(string code, string nick, string connectionId)
     {
         if (!_rooms.TryGetValue(code ?? "", out var room))
-            return new JoinResult(false, "Комната не найдена");
+            return JoinFail(code ?? "", "Комната не найдена");
 
         nick = (nick ?? "").Trim();
 
         lock (room.Lock)
         {
-            if (room.GameStarted)
-                return new JoinResult(false, "Игра уже началась");
+            if (room.GameStarted || room.Status != RoomStatus.Lobby)
+                return JoinFail(room.Code, "Игра уже началась");
             if (nick.Length is < 2 or > 20)
-                return new JoinResult(false, "Недопустимая длина ника");
+                return JoinFail(room.Code, "Недопустимая длина ника");
             // Ник уникален в комнате без учёта регистра
             if (room.Players.Any(p => string.Equals(p.Nick, nick, StringComparison.OrdinalIgnoreCase)))
-                return new JoinResult(false, "Ник занят");
+                return JoinFail(room.Code, "Ник занят");
             if (room.Players.Count >= MaxPlayers)
-                return new JoinResult(false, "Комната заполнена");
+                return JoinFail(room.Code, "Комната заполнена");
 
             room.Players.Add(new Player { Nick = nick, ConnectionId = connectionId });
-            room.LastActivityUtc = DateTime.UtcNow;
+            _log.LogInformation("Игрок {Nick} вошёл в комнату {Code} (игроков: {Count})",
+                nick, room.Code, room.Players.Count);
             return new JoinResult(true, null);
         }
     }
 
-    /// <summary>Возврат игрока по нику: новый connectionId и текущий этап игры.</summary>
-    public RejoinResult RejoinRoom(string code, string nick, string newConnectionId)
+    private JoinResult JoinFail(string code, string error)
     {
-        if (!_rooms.TryGetValue(code ?? "", out var room))
-            return RejoinFail("Комната не найдена");
-
-        nick = (nick ?? "").Trim();
-
-        lock (room.Lock)
-        {
-            var player = room.Players.FirstOrDefault(p =>
-                string.Equals(p.Nick, nick, StringComparison.OrdinalIgnoreCase));
-            if (player is null)
-                return RejoinFail("Игрок не найден");
-
-            player.ConnectionId = newConnectionId;
-            player.Connected = true;
-            room.LastActivityUtc = DateTime.UtcNow;
-
-            var current = room.Status == RoomStatus.Question ? BuildQuestionDto(room) : null;
-            var last = room.Status == RoomStatus.QuestionResults ? player.LastResult : null;
-            return new RejoinResult(true, null, room.Status, ConnectedCount(room),
-                current, player.AnswerOptionId is not null, last);
-        }
+        _log.LogInformation("Отказ при входе в комнату {Code}: {Error}", code, error);
+        return new JoinResult(false, error);
     }
 
-    private static RejoinResult RejoinFail(string error) =>
-        new(false, error, RoomStatus.Lobby, 0, null, false, null);
-
     // ---------- Ход игры ----------
+
+    /// <summary>Принадлежит ли соединение ведущему этой комнаты.</summary>
+    public bool IsHost(string code, string connectionId) =>
+        _rooms.TryGetValue(code ?? "", out var room) && room.HostConnectionId == connectionId;
 
     /// <summary>Начало игры. false, если нет игроков, игра уже идёт или вызвал не ведущий.</summary>
     public bool StartGame(string code, string hostConnectionId)
@@ -178,9 +166,11 @@ public class RoomManager : IRoomManager
         lock (room.Lock)
         {
             if (room.HostConnectionId != hostConnectionId) return false;
-            if (room.GameStarted || ConnectedCount(room) == 0) return false;
+            if (room.GameStarted || room.Status != RoomStatus.Lobby || room.Players.Count == 0)
+                return false;
+
             room.GameStarted = true;
-            room.LastActivityUtc = DateTime.UtcNow;
+            _log.LogInformation("Игра в комнате {Code} началась, игроков: {Count}", room.Code, room.Players.Count);
             return true;
         }
     }
@@ -199,7 +189,6 @@ public class RoomManager : IRoomManager
             room.CurrentIndex++;
             room.Status = RoomStatus.Question;
             room.QuestionStartedUtc = DateTime.UtcNow;
-            room.LastActivityUtc = DateTime.UtcNow;
 
             // Сбрасываем ответы прошлого вопроса
             foreach (var p in room.Players)
@@ -207,6 +196,9 @@ public class RoomManager : IRoomManager
                 p.AnswerOptionId = null;
                 p.AnsweredAtUtc = null;
             }
+
+            _log.LogInformation("Вопрос {Index} из {Total} в комнате {Code} начат",
+                room.CurrentIndex + 1, room.Questions.Count, room.Code);
             return BuildQuestionDto(room);
         }
     }
@@ -239,17 +231,16 @@ public class RoomManager : IRoomManager
 
             player.AnswerOptionId = optionId;
             player.AnsweredAtUtc = receivedAtUtc;
-            room.LastActivityUtc = DateTime.UtcNow;
             return new AnswerResult(true, null);
         }
     }
 
-    /// <summary>Сколько игроков ответили и сколько всего (отключённые в счётчик не входят).</summary>
+    /// <summary>Сколько игроков ответили и сколько всего (отключившиеся остаются в комнате).</summary>
     public (int Answered, int Total) GetAnswerCount(string code)
     {
         if (!_rooms.TryGetValue(code ?? "", out var room)) return (0, 0);
         lock (room.Lock)
-            return CountAnswers(room);
+            return (room.Players.Count(p => p.AnswerOptionId is not null), room.Players.Count);
     }
 
     /// <summary>
@@ -281,25 +272,21 @@ public class RoomManager : IRoomManager
             }
 
             room.Status = RoomStatus.QuestionResults;
-            room.LastActivityUtc = DateTime.UtcNow;
 
             // Шаг 2: места считаем уже по обновлённым очкам
             var top = BuildLeaderboard(room, TopCount);
             var forPlayers = new Dictionary<string, PlayerQuestionResultDto>();
             foreach (var (p, answered, correct, points) in results)
             {
-                var dto = new PlayerQuestionResultDto(
+                forPlayers[p.ConnectionId] = new PlayerQuestionResultDto(
                     correctId, answered, correct, points, p.Score, RankOf(room, p), top);
-                p.LastResult = dto;                       // нужен, если игрок вернётся
-                if (p.Connected) forPlayers[p.ConnectionId] = dto;
             }
 
-            var perOption = q.Options
-                .Select(o => new OptionAnswerCountDto(o.Id, room.Players.Count(p => p.AnswerOptionId == o.Id)))
-                .ToList();
-            var (answeredCount, total) = CountAnswers(room);
-            var forHost = new HostQuestionResultDto(correctId, answeredCount, total, top, perOption);
+            var answeredCount = results.Count(r => r.Answered);
+            var forHost = new HostQuestionResultDto(correctId, answeredCount, room.Players.Count, top);
 
+            _log.LogInformation("Вопрос {Index} в комнате {Code} закрыт: ответили {Answered} из {Total}",
+                room.CurrentIndex + 1, room.Code, answeredCount, room.Players.Count);
             return new QuestionClosure(forHost, forPlayers);
         }
     }
@@ -311,54 +298,34 @@ public class RoomManager : IRoomManager
         lock (room.Lock)
         {
             room.Status = RoomStatus.Finished;
-            room.LastActivityUtc = DateTime.UtcNow;
-            _log.LogInformation("Игра в комнате {Code} завершена", code);
+            _log.LogInformation("Игра в комнате {Code} завершена, игроков: {Count}", room.Code, room.Players.Count);
             return BuildLeaderboard(room, null);
         }
     }
 
     /// <summary>
-    /// Разрыв соединения. Ведущий: игра завершается, комната удаляется.
-    /// Игрок в лобби: удаляется. Игрок в игре: остаётся с очками, но не входит в счётчик ответивших.
+    /// Разрыв соединения. Ведущий: комната завершается и удаляется, возвращается её код.
+    /// Игрок: остаётся в комнате (переподключение в первую версию не входит), возвращается null.
     /// </summary>
-    public DisconnectResult? HandleDisconnect(string connectionId)
+    public string? HandleDisconnect(string connectionId)
     {
         foreach (var pair in _rooms)
         {
             var room = pair.Value;
             lock (room.Lock)
             {
-                if (room.HostConnectionId == connectionId)
-                {
-                    room.Status = RoomStatus.Finished;
-                    var total = ConnectedCount(room);
-                    _rooms.TryRemove(pair.Key, out _);
-                    _log.LogInformation("Ведущий отключился, комната {Code} закрыта", room.Code);
-                    return new DisconnectResult(room.Code, true, null, total);
-                }
+                if (room.HostConnectionId != connectionId) continue;
 
-                var player = room.Players.FirstOrDefault(p => p.ConnectionId == connectionId);
-                if (player is null) continue;
-
-                if (!room.GameStarted) room.Players.Remove(player);
-                else player.Connected = false;
-
-                room.LastActivityUtc = DateTime.UtcNow;
-                return new DisconnectResult(room.Code, false, player.Nick, ConnectedCount(room));
+                room.Status = RoomStatus.Finished;
+                _rooms.TryRemove(pair.Key, out _);
+                _log.LogInformation("Ведущий отключился, комната {Code} закрыта", room.Code);
+                return room.Code;
             }
         }
         return null;
     }
 
     // ---------- Вспомогательные методы (вызываются внутри lock) ----------
-
-    private static int ConnectedCount(Room room) => room.Players.Count(p => p.Connected);
-
-    private static (int Answered, int Total) CountAnswers(Room room)
-    {
-        var connected = room.Players.Where(p => p.Connected).ToList();
-        return (connected.Count(p => p.AnswerOptionId is not null), connected.Count);
-    }
 
     /// <summary>Текущий вопрос для игрока (поля IsCorrect нет).</summary>
     private static QuestionForPlayerDto BuildQuestionDto(Room room)
