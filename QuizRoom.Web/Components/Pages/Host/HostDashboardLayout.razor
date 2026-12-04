@@ -1,0 +1,91 @@
+@inherits LayoutComponentBase
+@using QuizRoom.Contracts
+@inject IAuthService AuthService
+@inject IJSRuntime JS
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject QuizRoom.Web.Services.HostSession HostSession
+@inject QuizRoom.Web.Services.ProfileService Profiles
+@inject NavigationManager Navigation
+
+<div class="host-shell">
+    <header class="host-topbar">
+        <a href="/" class="brand-link">
+            <span class="brand-icon" aria-hidden="true">🎓</span>
+            <span class="brand-word"><span class="brand-dark">Quiz</span><span class="brand-accent">Room</span></span>
+        </a>
+
+        @if (AuthService.CurrentHostId is not null)
+        {
+            <a href="/profile" class="host-profile" title="Мой профиль">
+                <Avatar Seed="@avatarSeed" Size="34" />
+                <span class="host-name">@(profileNick ?? hostName ?? "Ведущий")</span>
+            </a>
+        }
+    </header>
+
+    <div class="host-body">
+        <aside class="host-sidebar">
+            <nav class="sidebar-nav" aria-label="Меню ведущего">
+                <a href="/host/quizzes"
+                   class="nav-pill @(IsActive("/host/quizzes") ? "active" : "")">
+                    Мои викторины
+                </a>
+
+                <a href="/host/quizzes?create=1"
+                   class="nav-pill @(IsActiveCreate() ? "active" : "")">
+                    + Создать викторину
+                </a>
+
+                <button type="button"
+                        class="nav-pill nav-logout"
+                        @onclick="LogoutAsync">
+                    Выход
+                </button>
+            </nav>
+        </aside>
+
+        <main class="host-content">
+            @Body
+        </main>
+    </div>
+</div>
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        HostSession.Initialize(state.User);
+        hostName = state.User.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value;
+    }
+
+    private string? hostName;
+    private string avatarSeed = "guest";
+    private string? profileNick;
+
+    /// <summary>Подставляем выбранные в профиле аватар и ник (хранятся в браузере, доступны после первой отрисовки).</summary>
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        var profile = await Profiles.GetAsync();
+        avatarSeed = profile.AvatarSeed;
+        if (!string.IsNullOrWhiteSpace(profile.Nick)) profileNick = profile.Nick;
+        StateHasChanged();
+    }
+
+    private bool IsActive(string path)
+    {
+        var uri = Navigation.Uri;
+        return uri.EndsWith(path, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool IsActiveCreate()
+    {
+        return Navigation.Uri.Contains("create=1", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task LogoutAsync()
+    {
+        await JS.InvokeVoidAsync("quizRoom.logout");
+        Navigation.NavigateTo("/host/auth", forceLoad: true);
+    }
+}

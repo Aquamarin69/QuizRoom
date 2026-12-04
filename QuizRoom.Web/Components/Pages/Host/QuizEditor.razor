@@ -1,0 +1,252 @@
+@page "/host/quizzes/{QuizId:int}/edit"
+@layout HostDashboardLayout
+@rendermode InteractiveServer
+@using QuizRoom.Contracts
+@inject IQuizService QuizService
+@inject NavigationManager Navigation
+
+<PageTitle>Редактор викторины — QuizRoom</PageTitle>
+
+<div class="quiz-list-page">
+    @if (quiz is null)
+    {
+        <p class="empty-state">Загрузка викторины...</p>
+    }
+    else
+    {
+        <div class="list-header">
+            <div>
+                <h1 class="list-title">Редактор викторины</h1>
+                <p>Настройте название, вопросы и правильные ответы</p>
+            </div>
+            <button type="button" class="btn-cancel" @onclick="Back">К списку</button>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(message))
+        {
+            <div class="@(messageOk ? "success-message" : "validation-errors")" role="alert">@message</div>
+        }
+
+        <section class="create-box">
+            <h2 class="create-box-title">Название викторины</h2>
+            <div class="create-form-row">
+                <input class="create-input" @bind="title" maxlength="100" />
+                <button class="btn-save" @onclick="RenameAsync" disabled="@busy">Сохранить</button>
+            </div>
+        </section>
+
+        <div class="list-header">
+            <h2 class="list-title">Вопросы (@quiz.Questions.Count / 20)</h2>
+            <div class="editor-head-actions">
+                <button class="btn-create-main" @onclick="NewQuestion" disabled="@(quiz.Questions.Count >= 20 || busy)">Добавить вопрос</button>
+                <button class="btn-cancel" @onclick="RemoveAllLimitsAsync" disabled="@(busy || quiz.Questions.Count == 0)">Без ограничения времени для всех</button>
+            </div>
+        </div>
+
+        @foreach (var q in quiz.Questions.OrderBy(x => x.OrderNum))
+        {
+            <div class="quiz-card">
+                <div class="quiz-info">
+                    <div class="quiz-meta">
+                        <span class="quiz-title">@q.OrderNum. @q.Text</span>
+                        <span class="quiz-count">@(q.TimeLimitSec == 0 ? "без ограничения времени" : q.TimeLimitSec + " сек.") · @q.Options.Count вариантов</span>
+                    </div>
+                </div>
+                <div class="quiz-actions">
+                    <button class="btn-action btn-edit" @onclick="() => EditQuestion(q)">Изменить</button>
+                    <button class="btn-action btn-delete" @onclick="() => DeleteQuestionAsync(q.Id!.Value)" disabled="@busy">Удалить</button>
+                </div>
+            </div>
+        }
+
+        @if (editing)
+        {
+            <section class="create-box">
+                <h2 class="create-box-title">@(editingId is null ? "Новый вопрос" : "Редактирование вопроса")</h2>
+                <div class="form-group">
+                    <label>Текст вопроса</label>
+                    <textarea class="form-input" @bind="questionText" maxlength="500" rows="3"></textarea>
+                </div>
+                <div class="form-group">
+                    <label>Время на ответ (5–120 секунд)</label>
+                    <input class="form-input" type="number" min="5" max="120" @bind="timeLimit" disabled="@unlimited" />
+                    <label class="editor-check">
+                        <input type="checkbox" @bind="unlimited" />
+                        <span>Без ограничения по времени</span>
+                    </label>
+                </div>
+                <h3 class="editor-sub">Варианты ответа (от 2 до 4)</h3>
+                <p class="editor-hint">Отметьте кружком правильный вариант.</p>
+                @for (var i = 0; i < optionTexts.Count; i++)
+                {
+                    var index = i;
+                    <div class="create-form-row option-row @(correctIndex == index ? "option-correct" : "")" @key="index">
+                        <span class="option-letter">@((char)('А' + index))</span>
+                        <input type="radio" name="correct-option" checked="@(correctIndex == index)" @onchange="() => correctIndex = index" aria-label="Правильный ответ" />
+                        <input class="create-input" @bind="optionTexts[index]" maxlength="200" placeholder="@($"Вариант {index + 1}")" />
+                        <button class="btn-cancel" type="button" @onclick="() => RemoveOption(index)" disabled="@(optionTexts.Count <= 2)">Убрать</button>
+                    </div>
+                }
+                <div class="create-form-row">
+                    <button class="btn-cancel" type="button" @onclick="AddOption" disabled="@(optionTexts.Count >= 4)">Добавить вариант</button>
+                    <button class="btn-save" type="button" @onclick="SaveQuestionAsync" disabled="@busy">Сохранить вопрос</button>
+                    <button class="btn-cancel" type="button" @onclick="CancelEdit" disabled="@busy">Отмена</button>
+                </div>
+            </section>
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public int QuizId { get; set; }
+    private QuizEditDto? quiz;
+    private string title = "";
+    private bool editing;
+    private bool busy;
+    private string? message;
+    private bool messageOk;   // true: сообщение об успехе (зелёное), false: ошибка (красное)
+    private int? editingId;
+    private int editingOrder;
+    private string questionText = "";
+    private int timeLimit = 20;
+    private bool unlimited;      // вопрос без ограничения времени (в БД хранится как 0)
+    private List<string> optionTexts = new();
+    private List<int?> optionIds = new();
+    private int correctIndex;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        quiz = await QuizService.GetQuizAsync(QuizId);
+        if (quiz is null)
+        {
+            Navigation.NavigateTo("/host/quizzes");
+            return;
+        }
+        title = quiz.Title;
+    }
+
+    private async Task RenameAsync()
+    {
+        busy = true;
+        try
+        {
+            var result = await QuizService.RenameQuizAsync(QuizId, title);
+            messageOk = result.IsValid;
+            message = result.IsValid ? "Название сохранено" : string.Join(" ", result.Errors);
+            if (result.IsValid) await ReloadAsync();
+        }
+        finally { busy = false; }
+    }
+
+    private void NewQuestion()
+    {
+        editing = true;
+        editingId = null;
+        editingOrder = (quiz?.Questions.Count ?? 0) + 1;
+        questionText = "";
+        timeLimit = 20;
+        unlimited = false;
+        optionTexts = new() { "", "" };
+        optionIds = new() { null, null };
+        correctIndex = 0;
+        message = null;
+    }
+
+    private void EditQuestion(QuestionEditDto q)
+    {
+        editing = true;
+        editingId = q.Id;
+        editingOrder = q.OrderNum;
+        questionText = q.Text;
+        unlimited = q.TimeLimitSec == 0;
+        timeLimit = q.TimeLimitSec == 0 ? 20 : q.TimeLimitSec;
+        optionTexts = q.Options.Select(x => x.Text).ToList();
+        optionIds = q.Options.Select(x => x.Id).ToList();
+        correctIndex = Math.Max(0, q.Options.FindIndex(x => x.IsCorrect));
+        message = null;
+    }
+
+    private void AddOption()
+    {
+        if (optionTexts.Count < 4)
+        {
+            optionTexts.Add("");
+            optionIds.Add(null);
+        }
+    }
+
+    private void RemoveOption(int index)
+    {
+        if (optionTexts.Count <= 2) return;
+        optionTexts.RemoveAt(index);
+        optionIds.RemoveAt(index);
+        if (correctIndex == index) correctIndex = 0;
+        else if (correctIndex > index) correctIndex--;
+    }
+
+    private async Task SaveQuestionAsync()
+    {
+        var options = optionTexts.Select((text, i) =>
+            new OptionEditDto(optionIds[i], text, i == correctIndex)).ToList();
+        var dto = new QuestionEditDto(editingId, editingOrder, questionText, unlimited ? 0 : timeLimit, options);
+        busy = true;
+        try
+        {
+            var result = await QuizService.SaveQuestionAsync(QuizId, dto);
+            if (!result.IsValid)
+            {
+                messageOk = false;
+                message = string.Join(" ", result.Errors);
+                return;
+            }
+            editing = false;
+            messageOk = true;
+            message = "Вопрос сохранён";
+            await ReloadAsync();
+        }
+        finally { busy = false; }
+    }
+
+    /// <summary>Снимает ограничение времени сразу у всех вопросов викторины.</summary>
+    private async Task RemoveAllLimitsAsync()
+    {
+        if (quiz is null) return;
+        busy = true;
+        try
+        {
+            foreach (var q in quiz.Questions.Where(x => x.TimeLimitSec != 0))
+            {
+                var result = await QuizService.SaveQuestionAsync(QuizId, q with { TimeLimitSec = 0 });
+                if (!result.IsValid)
+                {
+                    messageOk = false;
+                    message = string.Join(" ", result.Errors);
+                    return;
+                }
+            }
+            messageOk = true;
+            message = "Ограничение времени снято у всех вопросов";
+            await ReloadAsync();
+        }
+        finally { busy = false; }
+    }
+
+    private async Task DeleteQuestionAsync(int questionId)
+    {
+        busy = true;
+        try
+        {
+            await QuizService.DeleteQuestionAsync(QuizId, questionId);
+            await ReloadAsync();
+        }
+        finally { busy = false; }
+    }
+
+    private void CancelEdit() => editing = false;
+    private void Back() => Navigation.NavigateTo("/host/quizzes");
+}

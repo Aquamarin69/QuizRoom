@@ -1,0 +1,347 @@
+@page "/host/quizzes/{QuizId:int}/launch"
+@layout HostDashboardLayout
+@rendermode InteractiveServer
+@implements IAsyncDisposable
+@using QuizRoom.Contracts
+@using QuizRoom.Web.Services
+@inject IJSRuntime JS
+@inject IAuthService AuthService
+@inject NavigationManager Navigation
+
+<PageTitle>Игровая комната — QuizRoom</PageTitle>
+
+<div class="game-page">
+    <div class="game-header">
+        <h1 class="game-title">Игровая комната</h1>
+        <button class="game-btn game-btn-light" @onclick="Back">К викторинам</button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(error))
+    {
+        <div class="game-error" role="alert">@error</div>
+    }
+
+    @if (string.IsNullOrEmpty(roomCode))
+    {
+        @if (string.IsNullOrWhiteSpace(error))
+        {
+            <p class="game-loading">Подключаемся к игровому серверу и создаём комнату…</p>
+        }
+    }
+    else
+    {
+        <div class="game-layout">
+            <div class="game-main">
+                @if (!gameStarted)
+                {
+                    <section class="game-box game-center">
+                        <h2 class="game-subtitle">Код для игроков</h2>
+                        <div class="game-code">@roomCode</div>
+                        <p>Игроки вводят этот код на главной странице QuizRoom и выбирают себе ник.</p>
+                        <p>Подключено игроков: <strong>@playersCount</strong></p>
+                        @if (players.Count > 0)
+                        {
+                            <div class="game-chips">
+                                @foreach (var p in players)
+                                {
+                                    <span class="game-chip">@p</span>
+                                }
+                            </div>
+                        }
+                    </section>
+
+                    <section class="game-box">
+                        <h2 class="game-subtitle">Настройки игры</h2>
+                        <p class="game-hint">Каждый игрок идёт по вопросам в своём темпе: ответил, и сразу следующий вопрос. Игра заканчивается, когда все ответят на все вопросы.</p>
+                        <label class="game-setting">
+                            <input type="checkbox" @bind="noTimeLimit" />
+                            <span>
+                                <strong>Без ограничения времени</strong>
+                                <small>Лимиты времени вопросов игнорируются: игроки отвечают сколько нужно, за верный ответ всегда максимум очков.</small>
+                            </span>
+                        </label>
+                        <label class="game-setting">
+                            <input type="checkbox" @bind="hideAnswers" />
+                            <span>
+                                <strong>Режим «без подсказок»</strong>
+                                <small>Игроки не узнают, верно ли ответили: правильные ответы, очки и рейтинг скрыты до конца игры.</small>
+                            </span>
+                        </label>
+                        <div class="game-center">
+                            <button class="game-btn" @onclick="StartGameAsync" disabled="@(playersCount == 0 || busy)">Начать игру</button>
+                            @if (playersCount == 0)
+                            {
+                                <p class="game-hint">Кнопка станет доступна, когда подключится хотя бы один игрок.</p>
+                            }
+                        </div>
+                    </section>
+                }
+                else if (!gameFinished)
+                {
+                    @if (progress.Count == 0)
+                    {
+                        <section class="game-box game-center">
+                            <h2 class="game-subtitle">Игра начинается!</h2>
+                            <div class="game-countdown">@nextIn</div>
+                            <p>Через несколько секунд все игроки получат первый вопрос.</p>
+                        </section>
+                    }
+                    else
+                    {
+                        <section class="game-box">
+                            <h2 class="game-subtitle">Ход игры</h2>
+                            <p class="game-hint">
+                                Закончили: <strong>@progress.Count(p => p.Finished)</strong> из <strong>@progress.Count</strong>.
+                                @(hideAnswers ? "Режим «без подсказок»: очки скрыты." : "Рейтинг обновляется по мере ответов.")
+                            </p>
+                            <ul class="game-progress">
+                                @foreach (var p in progress)
+                                {
+                                    <li class="game-progress-row @(p.Finished ? "game-progress-done" : "")">
+                                        <span class="game-progress-nick">@p.Nick</span>
+                                        <div class="game-progress-bar"><div class="game-progress-fill" style="width:@(p.Total == 0 ? 0 : p.Answered * 100 / p.Total)%"></div></div>
+                                        <span class="game-progress-count">@p.Answered / @p.Total</span>
+                                        @if (!hideAnswers)
+                                        {
+                                            <span class="game-progress-score">@p.Score</span>
+                                        }
+                                    </li>
+                                }
+                            </ul>
+                        </section>
+                    }
+
+                    <div class="game-actions">
+                        <button class="game-btn game-btn-light" @onclick="EndGameAsync" disabled="@busy">Завершить игру досрочно</button>
+                    </div>
+                }
+                else
+                {
+                    <section class="game-box">
+                        <Podium Entries="@(finalLeaderboard ?? new List<LeaderboardEntryDto>())" />
+                        <button class="game-btn" @onclick="Back">К списку викторин</button>
+                    </section>
+                }
+            </div>
+
+            <aside class="game-side">
+                <section class="game-box">
+                    <h2 class="game-subtitle">Журнал активности</h2>
+                    <p class="game-hint">Вход и выход игроков, а также уход со страницы игры (переключение вкладки, сворачивание браузера).</p>
+                    @if (leaves.Count > 0)
+                    {
+                        <div class="game-leaves">
+                            @foreach (var (name, count) in leaves.OrderByDescending(x => x.Value))
+                            {
+                                <span class="game-leave">@name: уходов со страницы @count</span>
+                            }
+                        </div>
+                    }
+                    @if (activity.Count == 0)
+                    {
+                        <p class="game-hint">Пока событий нет.</p>
+                    }
+                    else
+                    {
+                        <ul class="game-log">
+                            @foreach (var a in activity)
+                            {
+                                <li class="game-log-item game-log-@a.Kind">
+                                    <span class="game-log-time">@a.At.ToLocalTime().ToString("HH:mm:ss")</span>
+                                    <span>@a.Text</span>
+                                </li>
+                            }
+                        </ul>
+                    }
+                </section>
+            </aside>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public int QuizId { get; set; }
+
+    private sealed record ActivityEntry(DateTime At, string Text, string Kind);
+
+    private readonly string connectionId = Guid.NewGuid().ToString("N");
+    private DotNetObjectReference<HostGame>? self;
+    private Timer? ticker;
+    private string? roomCode;
+    private string? error;
+    private int nextIn;
+    private DateTime? nextAt;
+    private bool gameStarted;
+    private bool gameFinished;
+    private bool busy;
+    private bool initialized;
+    private bool hideAnswers;
+    private bool noTimeLimit;
+    private int playersCount;
+    private readonly List<string> players = new();
+    private readonly List<ActivityEntry> activity = new();
+    private readonly Dictionary<string, int> leaves = new();
+    private readonly Dictionary<string, DateTime> awaySince = new();
+    private List<PlayerProgressDto> progress = new();
+    private List<LeaderboardEntryDto>? finalLeaderboard;
+
+    protected override void OnInitialized()
+    {
+        if (AuthService.CurrentHostId is null)
+            Navigation.NavigateTo("/host/auth");
+    }
+
+    /// <summary>После первой отрисовки подключаемся к хабу и создаём комнату (JS-мост quizroom-hub.js).</summary>
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (initialized || AuthService.CurrentHostId is null) return;
+        initialized = true;
+        self = DotNetObjectReference.Create(this);
+        var result = await JS.InvokeAsync<string>("quizRoom.startHost", connectionId, QuizId, self);
+        if (result.StartsWith("ERROR:", StringComparison.Ordinal))
+            error = result[6..];
+        else
+            roomCode = result;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    // ---------------- События хаба ----------------
+
+    [JSInvokable]
+    public Task OnPlayerJoined(string nick, int total)
+    {
+        if (!players.Contains(nick)) players.Add(nick);
+        playersCount = total;
+        Log("join", $"{nick} подключился");
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnPlayerLeft(string nick, int total)
+    {
+        players.Remove(nick);
+        playersCount = total;
+        Log("left", $"{nick} отключился");
+        return InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>Игрок ушёл со страницы игры или вернулся на неё.</summary>
+    [JSInvokable]
+    public Task OnPlayerActivity(string nick, bool away, DateTime atUtc)
+    {
+        if (away)
+        {
+            awaySince[nick] = atUtc;
+            leaves[nick] = leaves.GetValueOrDefault(nick) + 1;
+            Log("away", $"{nick} ушёл со страницы игры", atUtc);
+        }
+        else
+        {
+            var text = $"{nick} вернулся на страницу";
+            if (awaySince.Remove(nick, out var since))
+                text += $" (отсутствовал {Math.Max(1, (int)Math.Round((atUtc - since).TotalSeconds))} с)";
+            Log("back", text, atUtc);
+        }
+        return InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>Прогресс и очки игроков (приходит после каждого ответа).</summary>
+    [JSInvokable]
+    public Task OnProgressChanged(List<PlayerProgressDto> list)
+    {
+        progress = list;
+        nextAt = null;
+        nextIn = 0;
+        StopTicker();
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnGameEnded(List<LeaderboardEntryDto> leaderboard)
+    {
+        StopTicker();
+        finalLeaderboard = leaderboard;
+        gameFinished = true;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnHostDisconnected()
+    {
+        StopTicker();
+        error = "Соединение с игровой комнатой потеряно. Игра завершена.";
+        gameFinished = true;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    // ---------------- Действия ведущего ----------------
+
+    /// <summary>Настройки и старт. Дальше вопросы идут сами: кнопки «следующий вопрос» нет.</summary>
+    private async Task StartGameAsync()
+    {
+        error = null;
+        busy = true;
+        try
+        {
+            await JS.InvokeAsync<bool>("quizRoom.hostInvoke", connectionId, "SetRoomSettings", roomCode, hideAnswers, noTimeLimit);
+            var started = await JS.InvokeAsync<bool>("quizRoom.hostAction", connectionId, "StartGame", roomCode);
+            if (!started)
+            {
+                error = "Не удалось начать игру. Убедитесь, что в комнате есть игроки.";
+                return;
+            }
+            gameStarted = true;
+            nextAt = DateTime.UtcNow.AddSeconds(GameBroadcaster.FirstQuestionDelaySec);
+            StartTicker();
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+
+    private async Task EndGameAsync()
+    {
+        busy = true;
+        try { await JS.InvokeVoidAsync("quizRoom.hostAction", connectionId, "EndGame", roomCode); }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+
+    // ---------------- Журнал ----------------
+
+    private void Log(string kind, string text, DateTime? at = null)
+    {
+        activity.Insert(0, new ActivityEntry(at ?? DateTime.UtcNow, text, kind));
+        if (activity.Count > 100) activity.RemoveAt(activity.Count - 1);
+    }
+
+    // ---------------- Обратный отсчёт перед первым вопросом ----------------
+
+    private void StartTicker()
+    {
+        StopTicker();
+        Tick();
+        ticker = new Timer(_ =>
+        {
+            Tick();
+            _ = InvokeAsync(StateHasChanged);
+        }, null, 250, 250);
+    }
+
+    private void StopTicker()
+    {
+        ticker?.Dispose();
+        ticker = null;
+    }
+
+    private void Tick() =>
+        nextIn = nextAt is null ? 0 : (int)Math.Max(0, Math.Ceiling((nextAt.Value - DateTime.UtcNow).TotalSeconds));
+
+    private void Back() => Navigation.NavigateTo("/host/quizzes");
+
+    public async ValueTask DisposeAsync()
+    {
+        StopTicker();
+        try { await JS.InvokeVoidAsync("quizRoom.stop", connectionId); } catch { }
+        self?.Dispose();
+    }
+}

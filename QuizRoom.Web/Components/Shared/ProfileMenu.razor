@@ -1,0 +1,33 @@
+@using System.Security.Claims
+@using QuizRoom.Web.Services
+@inject ProfileService Profiles
+@inject AuthenticationStateProvider AuthProvider
+
+@* Кнопка профиля (справа вверху): аватар и ник, ведёт на страницу профиля. Доступна всем. *@
+<a class="pm-btn" href="/profile" title="Мой профиль">
+    <Avatar Seed="@seed" Size="34" />
+    <span class="pm-name">@name</span>
+</a>
+
+@code {
+    private string seed = "guest";
+    private string name = "Профиль";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        var profile = await Profiles.GetAsync();
+        seed = profile.AvatarSeed;
+        if (!string.IsNullOrWhiteSpace(profile.Nick))
+        {
+            name = profile.Nick;
+        }
+        else
+        {
+            var state = await AuthProvider.GetAuthenticationStateAsync();
+            var login = state.User.FindFirstValue(ClaimTypes.Name);
+            if (!string.IsNullOrEmpty(login)) name = login;
+        }
+        StateHasChanged();
+    }
+}

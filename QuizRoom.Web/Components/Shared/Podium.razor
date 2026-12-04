@@ -1,0 +1,92 @@
+@implements IDisposable
+@using QuizRoom.Contracts
+
+@* Итоговый рейтинг: пьедестал с анимацией, набегающими очками и конфетти. *@
+<div class="pod">
+    <div class="pod-confetti" aria-hidden="true">
+        @for (var i = 0; i < 36; i++)
+        {
+            <span style="left:@((i * 29) % 100)%;animation-delay:@(((i * 7) % 20) * 0.15)s;animation-duration:@(3 + (i % 4))s;background:@Colors[i % Colors.Length]"></span>
+        }
+    </div>
+
+    <h2 class="pod-title">Итоги игры</h2>
+
+    @if (Entries.Count == 0)
+    {
+        <p class="pod-empty">Результатов нет.</p>
+    }
+    else
+    {
+        <div class="pod-stage">
+            @foreach (var (entry, index) in Slots())
+            {
+                <div class="pod-col pod-place-@(index + 1)">
+                    <div class="pod-medal">@Medal(index)</div>
+                    <div class="pod-nick @(IsMe(entry) ? "pod-me" : "")">@entry.Nick</div>
+                    <div class="pod-score">@Shown(entry.Score)</div>
+                    <div class="pod-block"><span>@entry.Rank</span></div>
+                </div>
+            }
+        </div>
+
+        @if (Entries.Count > 3)
+        {
+            <ol class="pod-rest" start="4">
+                @for (var i = 3; i < Entries.Count; i++)
+                {
+                    var e = Entries[i];
+                    <li class="pod-row @(IsMe(e) ? "pod-row-me" : "")" style="animation-delay:@(2.2 + (i - 3) * 0.12)s">
+                        <span class="pod-rank">@e.Rank</span>
+                        <span class="pod-row-nick">@e.Nick</span>
+                        <span class="pod-row-score">@Shown(e.Score)</span>
+                    </li>
+                }
+            </ol>
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public List<LeaderboardEntryDto> Entries { get; set; } = new();
+    /// <summary>Ник текущего игрока (подсвечивается). У ведущего не задаётся.</summary>
+    [Parameter] public string? Me { get; set; }
+
+    private static readonly string[] Colors = { "#6d28d9", "#f59e0b", "#10b981", "#ef4444", "#3b82f6" };
+    private Timer? timer;
+    private double progress;
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (!firstRender) return;
+        // Через 1,8 с (когда «выросли» столбики) очки плавно набегают до итоговых значений.
+        timer = new Timer(_ =>
+        {
+            progress = Math.Min(1, progress + 0.04);
+            _ = InvokeAsync(StateHasChanged);
+            if (progress >= 1) { timer?.Dispose(); timer = null; }
+        }, null, 1800, 40);
+    }
+
+    /// <summary>Порядок на пьедестале: 2-е место, 1-е, 3-е.</summary>
+    private IEnumerable<(LeaderboardEntryDto, int)> Slots()
+    {
+        var top = Entries.Take(3).ToList();
+        var order = new[] { 1, 0, 2 };
+        foreach (var i in order)
+            if (i < top.Count) yield return (top[i], i);
+    }
+
+    private int Shown(int score)
+    {
+        var eased = 1 - Math.Pow(1 - progress, 3);
+        return (int)Math.Round(score * eased);
+    }
+
+    private static string Medal(int index) => index switch { 0 => "🥇", 1 => "🥈", _ => "🥉" };
+
+    private bool IsMe(LeaderboardEntryDto e) =>
+        !string.IsNullOrEmpty(Me) && string.Equals(e.Nick, Me, StringComparison.OrdinalIgnoreCase);
+
+    public void Dispose() => timer?.Dispose();
+}

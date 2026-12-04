@@ -1,0 +1,11 @@
+.af { max-width: 420px; margin: 0 auto; }
+.af-tabs { display: flex; background: var(--accent-soft); border-radius: 999px; padding: 4px; margin-bottom: 8px; }
+.af-tab { flex: 1; border: 0; background: none; padding: 10px; border-radius: 999px; font-weight: 700; color: var(--accent-dark); cursor: pointer; transition: background .2s, color .2s; }
+.af-tab-on { background: var(--accent); color: #fff; }
+.af-label { display: block; font-weight: 600; margin: 12px 0 4px; }
+.af-input { width: 100%; padding: 12px 14px; border: 2px solid var(--accent-line); border-radius: 12px; font-size: 16px; }
+.af-input:focus { outline: none; border-color: var(--accent); }
+.af-error { margin-top: 12px; padding: 10px 12px; background: #fee2e2; color: #991b1b; border-radius: 10px; font-size: 14px; font-weight: 600; animation: qr-shake .4s ease both; }
+.af-submit { width: 100%; margin-top: 16px; padding: 14px; border: 0; border-radius: 999px; background: var(--accent); color: #fff; font-size: 16px; font-weight: 700; cursor: pointer; transition: transform .15s; }
+.af-submit:hover:not(:disabled) { transform: translateY(-2px); }
+.af-submit:disabled { opacity: .6; }

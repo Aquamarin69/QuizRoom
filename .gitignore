@@ -1,0 +1,9 @@
+.vs/
+bin/
+obj/
+**/bin/
+**/obj/
+mysql-data/
+**/appsettings.Local.json
+*.user
+*.suo

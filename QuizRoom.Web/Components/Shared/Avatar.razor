@@ -1,0 +1,9 @@
+@using QuizRoom.Web.Services
+
+@* SVG-аватар по зерну (seed) *@
+<span class="av" style="width:@(Size)px;height:@(Size)px">@((MarkupString)AvatarGenerator.Create(Seed, Size))</span>
+
+@code {
+    [Parameter] public string? Seed { get; set; }
+    [Parameter] public int Size { get; set; } = 48;
+}

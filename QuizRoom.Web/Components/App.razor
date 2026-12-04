@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+    <script>try { document.documentElement.dataset.theme = localStorage.getItem("quizroom.theme") || "default"; } catch (e) { }</script>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="/" />
+    <link rel="stylesheet" href="bootstrap/bootstrap.min.css" />
+    <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="QuizRoom.Web.styles.css" />
+    <link rel="icon" type="image/png" href="favicon.png" />
+    <HeadOutlet @rendermode="InteractiveServer" />
+</head>
+
+<body>
+    <Routes @rendermode="InteractiveServer" />
+    <script src="js/signalr.min.js"></script>
+    <script>
+        // Если локальной копии нет (wwwroot/js/signalr.min.js), подгружаем клиент SignalR с CDN.
+        if (!window.signalR) {
+            var s = document.createElement("script");
+            s.src = "https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.7/signalr.min.js";
+            document.head.appendChild(s);
+        }
+    </script>
+    <script src="js/quizroom-hub.js"></script>
+    <script src="_framework/blazor.web.js"></script>
+</body>
+
+</html>

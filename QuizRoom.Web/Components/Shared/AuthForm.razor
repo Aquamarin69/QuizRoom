@@ -1,0 +1,65 @@
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+
+@* Форма входа и регистрации ведущего (вкладки «Вход» / «Регистрация»). Используется в профиле, раздел «Мои викторины». *@
+<div class="af">
+    <div class="af-tabs">
+        <button type="button" class="af-tab @(!register ? "af-tab-on" : "")" @onclick="() => SetMode(false)">Вход</button>
+        <button type="button" class="af-tab @(register ? "af-tab-on" : "")" @onclick="() => SetMode(true)">Регистрация</button>
+    </div>
+
+    <label class="af-label" for="af-login">Логин</label>
+    <input id="af-login" class="af-input" @bind="login" @bind:event="oninput" maxlength="50" autocomplete="username" />
+    <label class="af-label" for="af-pass">Пароль</label>
+    <input id="af-pass" class="af-input" type="password" @bind="password" @bind:event="oninput"
+           @onkeydown="OnKey" maxlength="100" autocomplete="@(register ? "new-password" : "current-password")" />
+
+    @if (!string.IsNullOrWhiteSpace(error))
+    {
+        <div class="af-error" role="alert">@error</div>
+    }
+    <button type="button" class="af-submit" @onclick="SubmitAsync" disabled="@busy">
+        @(busy ? "Подождите…" : register ? "Зарегистрироваться" : "Войти")
+    </button>
+</div>
+
+@code {
+    public sealed record AuthResponse(bool Success, string? Error);
+
+    private string login = "";
+    private string password = "";
+    private string? error;
+    private bool register;
+    private bool busy;
+
+    private void SetMode(bool isRegister) { register = isRegister; error = null; }
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await SubmitAsync();
+    }
+
+    /// <summary>Вход или регистрация через /api/auth/*: cookie выдаёт сервер, затем перезагружаем страницу.</summary>
+    private async Task SubmitAsync()
+    {
+        if (busy) return;
+        error = null;
+        var name = login.Trim();
+        if (name.Length is < 3 or > 50) { error = "Логин должен быть от 3 до 50 символов."; return; }
+        if (register && password.Length < 6) { error = "Пароль должен быть не короче 6 символов."; return; }
+        if (!register && password.Length == 0) { error = "Введите пароль."; return; }
+
+        busy = true;
+        try
+        {
+            var endpoint = register ? "/api/auth/register" : "/api/auth/login";
+            var result = await JS.InvokeAsync<AuthResponse>("quizRoom.auth", endpoint, name, password);
+            if (result.Success)
+                Navigation.NavigateTo("/profile?tab=quizzes", forceLoad: true);
+            else
+                error = result.Error ?? "Не удалось выполнить вход.";
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+}

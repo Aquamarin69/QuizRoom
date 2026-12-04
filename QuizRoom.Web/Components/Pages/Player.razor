@@ -1,0 +1,589 @@
+@page "/"
+@page "/play"
+@layout Layout.EmptyLayout
+@rendermode InteractiveServer
+@implements IAsyncDisposable
+@using System.Text.Json
+@using QuizRoom.Contracts
+@using QuizRoom.Web.Services
+@inject IJSRuntime JS
+@inject ProfileService Profiles
+
+<PageTitle>QuizRoom</PageTitle>
+
+<div class="pl-page">
+    <header class="pl-top">
+        <div class="pl-brand">Quiz<span>Room</span></div>
+        @if (screen == Screen.Join)
+        {
+            <ProfileMenu />
+        }
+        else if (!string.IsNullOrEmpty(nick))
+        {
+            <div class="pl-nick"><Avatar Seed="@seed" Size="28" /> <strong>@nick</strong></div>
+        }
+    </header>
+
+    @if (screen == Screen.Join)
+    {
+        <div class="pl-join">
+            <section class="pl-hero">
+                <h1 class="pl-hero-title">Играй, соревнуйся, <span>побеждай</span></h1>
+                <p class="pl-hero-text">Подключайтесь к викторине по коду комнаты прямо со смартфона. Отвечайте в своём темпе: следующий вопрос появляется сразу после ответа.</p>
+
+                <div class="pl-card pl-join-card">
+                    @if (!codeEntered)
+                    {
+                        <h2 class="pl-title">Войти в игру</h2>
+                        <p class="pl-note">Введите код комнаты, который показывает ведущий</p>
+                        <input class="pl-input pl-code" @bind="inputCode" @bind:event="oninput" @onkeydown="OnCodeKey"
+                               maxlength="6" inputmode="numeric" placeholder="123456" aria-label="Код комнаты" />
+                        <button class="pl-btn" @onclick="NextStep">Продолжить</button>
+                    }
+                    else
+                    {
+                        <h2 class="pl-title">Комната @inputCode.Trim()</h2>
+                        <p class="pl-note">Как вас называть? От 2 до 20 символов, подойдут буквы, цифры и пробелы</p>
+                        <input class="pl-input" @bind="nick" @bind:event="oninput" @onkeydown="OnNickKey"
+                               maxlength="20" placeholder="Ваш ник" aria-label="Ник" />
+                        <button class="pl-btn" @onclick="JoinAsync" disabled="@connecting">
+                            @(connecting ? "Подключение…" : "Войти в комнату")
+                        </button>
+                        <button class="pl-btn pl-btn-light" @onclick="BackStep" disabled="@connecting">Изменить код</button>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(error))
+                    {
+                        <div class="pl-error" role="alert">@error</div>
+                    }
+                </div>
+            </section>
+
+            <aside class="pl-side">
+                <div class="pl-card pl-steps">
+                    <h2 class="pl-sub">Как это работает</h2>
+                    <div class="pl-step"><span class="pl-step-num">1</span><div><strong>Введите код</strong><p>Ведущий показывает шестизначный код комнаты.</p></div></div>
+                    <div class="pl-step"><span class="pl-step-num">2</span><div><strong>Назовите себя</strong><p>Ник можно задать в профиле, регистрация не нужна.</p></div></div>
+                    <div class="pl-step"><span class="pl-step-num">3</span><div><strong>Отвечайте</strong><p>Ответили, и сразу следующий вопрос. Чем быстрее верный ответ, тем больше очков.</p></div></div>
+                    <div class="pl-step"><span class="pl-step-num">4</span><div><strong>На пьедестал</strong><p>Когда все закончат, появится итоговый рейтинг.</p></div></div>
+                </div>
+            </aside>
+        </div>
+
+        <div class="pl-features">
+            <div class="pl-feature"><span class="pl-feature-icon">🔢</span><strong>Код вместо регистрации</strong><p>Введите шестизначный код и ник, и вы в игре.</p></div>
+            <div class="pl-feature"><span class="pl-feature-icon">⚡</span><strong>Скорость решает</strong><p>Верный ответ даёт от @(Scoring.MaxPoints / 2) до @Scoring.MaxPoints очков, чем быстрее, тем больше.</p></div>
+            <div class="pl-feature"><span class="pl-feature-icon">👤</span><strong>Свой профиль</strong><p>Ник, аватар, статистика и список ваших игр, всё в профиле справа вверху.</p></div>
+            <div class="pl-feature"><span class="pl-feature-icon">🎓</span><strong>Своя викторина</strong><p>В профиле можно создавать викторины и запускать комнаты.</p></div>
+        </div>
+    }
+    else
+    {
+        <div class="pl-wrap">
+            <div class="pl-card pl-game">
+                @if (connectionState == "reconnecting")
+                {
+                    <div class="pl-banner">Связь потеряна, переподключаемся…</div>
+                }
+                else if (connectionState == "closed")
+                {
+                    <div class="pl-banner pl-banner-bad">
+                        Соединение потеряно.
+                        <button class="pl-btn" @onclick="ResumeAsync" disabled="@connecting">Вернуться в игру</button>
+                    </div>
+                }
+
+                @if (screen == Screen.Lobby)
+                {
+                    <h2 class="pl-title">Вы в комнате!</h2>
+                    <p class="pl-note">Комната <strong>@roomCode</strong></p>
+                    <p class="pl-big">@playersTotal</p>
+                    <p class="pl-note">игроков в лобби. Ожидаем начала игры ведущим…</p>
+                }
+                else if (screen == Screen.Waiting)
+                {
+                    <h2 class="pl-title">Игра начинается!</h2>
+                    <p class="pl-note">Приготовьтесь: первый вопрос появится через несколько секунд.</p>
+                }
+                else if (screen == Screen.Question && question is not null)
+                {
+                    @if (feedbackKind is not null)
+                    {
+                        <div class="pl-toast pl-toast-@feedbackKind" role="status">@feedbackText</div>
+                    }
+                    <div class="pl-meta">
+                        <span>Вопрос @question.Index из @question.Total</span>
+                        @if (question.TimeLimitSec > 0)
+                        {
+                            <span class="pl-timer @(remaining <= 5 ? "pl-timer-low" : "")">@remaining с</span>
+                        }
+                        else
+                        {
+                            <span class="pl-timer pl-timer-free">∞ без ограничения времени</span>
+                        }
+                    </div>
+                    @if (question.TimeLimitSec > 0)
+                    {
+                        <div class="pl-bar"><div class="pl-bar-fill" style="width:@(TimerPercent())%"></div></div>
+                    }
+                    <h2 class="pl-question">@question.Text</h2>
+                    @for (var i = 0; i < question.Options.Count; i++)
+                    {
+                        var option = question.Options[i];
+                        var letter = (char)('А' + i);
+                        <button class="pl-option pl-option-@(i % 4)"
+                                @onclick="() => SubmitAsync(option.Id)" disabled="@(answered || submitting)">
+                            <span class="pl-letter">@letter</span> @option.Text
+                        </button>
+                    }
+                }
+                else if (screen == Screen.Finished)
+                {
+                    @if (feedbackKind is not null)
+                    {
+                        <div class="pl-toast pl-toast-@feedbackKind" role="status">@feedbackText</div>
+                    }
+                    <h2 class="pl-title">Вы ответили на все вопросы!</h2>
+                    @if (!hiddenGame)
+                    {
+                        <p class="pl-points">@myScore</p>
+                        <p class="pl-note">очков · верных ответов: <strong>@correctCount</strong> из <strong>@totalQuestions</strong></p>
+                    }
+                    else
+                    {
+                        <p class="pl-note">В этой игре результаты скрыты до конца.</p>
+                    }
+                    <p class="pl-note">Ждём остальных игроков, итоговый рейтинг появится автоматически…</p>
+                }
+                else if (screen == Screen.Final)
+                {
+                    <Podium Entries="@(finalLeaderboard ?? new List<LeaderboardEntryDto>())" Me="@nick" />
+                    <button class="pl-btn" @onclick="Reload">На главную</button>
+                }
+                else if (screen == Screen.Aborted)
+                {
+                    <h2 class="pl-title">Игра завершена</h2>
+                    <p class="pl-note">@endMessage</p>
+                    <button class="pl-btn" @onclick="Reload">На главную</button>
+                }
+
+                @if (!string.IsNullOrWhiteSpace(error))
+                {
+                    <div class="pl-error" role="alert">@error</div>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private enum Screen { Join, Lobby, Waiting, Question, Finished, Final, Aborted }
+
+    private readonly string connectionId = Guid.NewGuid().ToString("N");
+    private DotNetObjectReference<Player>? self;
+    private Timer? ticker;
+    private Timer? feedbackTimer;
+    private Screen screen = Screen.Join;
+    private string inputCode = "";
+    private string nick = "";
+    private bool codeEntered;
+    private string? roomCode;
+    private string? error;
+    private bool connecting;
+    private bool answered;
+    private bool submitting;
+    private int playersTotal;
+    private int remaining;
+    private string connectionState = "connected";   // connected / reconnecting / closed
+    private string endMessage = "Ведущий отключился.";
+    private bool resumeTried;
+    private string seed = "guest";
+    private int correctCount;      // верных ответов в текущей игре (для статистики профиля)
+    private int totalQuestions;
+    private int myScore;
+    private bool hiddenGame;       // режим «без подсказок»: верность ответов игрок не знает
+    private string? feedbackKind;  // ok / bad / time: итог только что отвеченного вопроса
+    private string feedbackText = "";
+    private QuestionForPlayerDto? question;
+    private List<LeaderboardEntryDto>? finalLeaderboard;
+
+    // ---------------- Вход: шаг 1 - код, шаг 2 - ник ----------------
+
+    private async Task OnCodeKey(KeyboardEventArgs e) { if (e.Key == "Enter") NextStep(); await Task.CompletedTask; }
+    private async Task OnNickKey(KeyboardEventArgs e) { if (e.Key == "Enter") await JoinAsync(); }
+
+    private void NextStep()
+    {
+        error = null;
+        var code = inputCode.Trim();
+        if (code.Length == 0 || !code.All(char.IsDigit))
+        {
+            error = "Код комнаты состоит из цифр. Проверьте, что показывает ведущий.";
+            return;
+        }
+        codeEntered = true;
+    }
+
+    private void BackStep()
+    {
+        error = null;
+        codeEntered = false;
+    }
+
+    /// <summary>Подключение к комнате: ник проверяется на клиенте по длине, остальное проверяет сервер (хаб JoinRoom).</summary>
+    private async Task JoinAsync()
+    {
+        if (connecting) return;
+        error = null;
+        var code = inputCode.Trim();
+        var name = nick.Trim();
+        if (name.Length is < 2 or > 20)
+        {
+            error = "Ник должен быть от 2 до 20 символов.";
+            return;
+        }
+
+        connecting = true;
+        try
+        {
+            self = DotNetObjectReference.Create(this);
+            var response = await JS.InvokeAsync<string>("quizRoom.connectPlayer", connectionId, code, name, self);
+            if (response.StartsWith("ERROR:", StringComparison.Ordinal))
+            {
+                error = response[6..];
+            }
+            else
+            {
+                roomCode = code;
+                nick = name;
+                screen = Screen.Lobby;
+                ResetGameStats();
+                await JS.InvokeVoidAsync("quizRoom.saveSession", code, name);
+                var profile = await Profiles.GetAsync();
+                if (string.IsNullOrWhiteSpace(profile.Nick))
+                    await Profiles.SaveAsync(profile with { Nick = name });
+            }
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { connecting = false; }
+    }
+
+    private void ResetGameStats()
+    {
+        correctCount = 0;
+        totalQuestions = 0;
+        myScore = 0;
+        hiddenGame = false;
+        feedbackKind = null;
+    }
+
+    // ---------------- Возврат в игру ----------------
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || resumeTried) return;
+        resumeTried = true;
+
+        var profile = await Profiles.GetAsync();
+        seed = profile.AvatarSeed;
+        if (string.IsNullOrEmpty(nick)) nick = profile.Nick;
+
+        var saved = await JS.InvokeAsync<string?>("quizRoom.loadSession");
+        if (string.IsNullOrWhiteSpace(saved))
+        {
+            StateHasChanged();
+            return;
+        }
+        try
+        {
+            using var doc = JsonDocument.Parse(saved);
+            roomCode = doc.RootElement.GetProperty("code").GetString();
+            nick = doc.RootElement.GetProperty("nick").GetString() ?? "";
+        }
+        catch { await JS.InvokeVoidAsync("quizRoom.clearSession"); return; }
+        await ResumeAsync();
+    }
+
+    /// <summary>Новое соединение и возврат в игру (RejoinRoom на сервере).</summary>
+    private async Task ResumeAsync()
+    {
+        if (string.IsNullOrEmpty(roomCode) || string.IsNullOrEmpty(nick)) return;
+        connecting = true;
+        error = null;
+        try
+        {
+            self ??= DotNetObjectReference.Create(this);
+            var r = await JS.InvokeAsync<RejoinResult>("quizRoom.resumePlayer", connectionId, roomCode, nick, self);
+            await ApplyRejoinAsync(r);
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { connecting = false; }
+        StateHasChanged();
+    }
+
+    /// <summary>Автоматическое переподключение SignalR удалось: сервер знает нас под новым connectionId.</summary>
+    [JSInvokable]
+    public async Task OnReconnected()
+    {
+        try
+        {
+            var r = await JS.InvokeAsync<RejoinResult>("quizRoom.rejoinPlayer", connectionId, roomCode, nick);
+            await ApplyRejoinAsync(r);
+        }
+        catch (Exception ex) { error = ex.Message; }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnConnectionState(string state)
+    {
+        // closed после окончания игры не показываем как ошибку
+        if (screen is Screen.Final or Screen.Aborted or Screen.Join) state = "connected";
+        connectionState = state;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>Восстанавливает экран по данным сервера.</summary>
+    private async Task ApplyRejoinAsync(RejoinResult r)
+    {
+        connectionState = "connected";
+        if (!r.Success)
+        {
+            await JS.InvokeVoidAsync("quizRoom.clearSession");
+            roomCode = null;
+            screen = Screen.Join;
+            error = "Не удалось вернуться в игру: " + (r.Error ?? "неизвестная ошибка");
+            return;
+        }
+
+        playersTotal = r.TotalPlayers;
+        await JS.InvokeVoidAsync("quizRoom.saveSession", roomCode, nick);
+        if (r.Status == RoomStatus.Finished)
+        {
+            StopTicker();
+            endMessage = "Игра уже завершена.";
+            screen = Screen.Aborted;
+            await JS.InvokeVoidAsync("quizRoom.clearSession");
+        }
+        else if (r.PlayerFinished)
+        {
+            StopTicker();
+            question = null;
+            screen = Screen.Finished;
+        }
+        else if (r.CurrentQuestion is not null)
+        {
+            question = r.CurrentQuestion;
+            totalQuestions = r.CurrentQuestion.Total;
+            answered = false;
+            screen = Screen.Question;
+            StartTicker();
+        }
+        else
+        {
+            screen = Screen.Lobby;
+        }
+    }
+
+    // ---------------- События хаба ----------------
+
+    [JSInvokable]
+    public Task OnPlayerJoined(string playerNick, int total)
+    {
+        playersTotal = total;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnPlayerLeft(string playerNick, int total)
+    {
+        playersTotal = total;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnGameStarted()
+    {
+        screen = Screen.Waiting;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>Следующий вопрос именно для этого игрока: приходит сразу после его ответа.</summary>
+    [JSInvokable]
+    public Task OnQuestionStarted(QuestionForPlayerDto value)
+    {
+        question = value;
+        totalQuestions = value.Total;
+        answered = false;
+        error = null;
+        screen = Screen.Question;
+        StartTicker();
+        return InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>Итог только что отвеченного вопроса: показываем коротким уведомлением над следующим вопросом.</summary>
+    [JSInvokable]
+    public Task OnPlayerQuestionEnded(PlayerQuestionResultDto value)
+    {
+        if (value.Hidden)
+        {
+            hiddenGame = true;            // режим «без подсказок»: верность ответа не показываем
+            return Task.CompletedTask;
+        }
+
+        myScore = value.TotalScore;
+        if (value.IsCorrect) correctCount++;
+
+        var correctText = question?.Options.FirstOrDefault(o => o.Id == value.CorrectOptionId)?.Text ?? "—";
+        if (!value.Answered)
+        {
+            feedbackKind = "time";
+            feedbackText = $"Время вышло. Правильный ответ: {correctText}";
+        }
+        else if (value.IsCorrect)
+        {
+            feedbackKind = "ok";
+            feedbackText = $"Верно! +{value.PointsEarned} очков · место {value.Rank}";
+        }
+        else
+        {
+            feedbackKind = "bad";
+            feedbackText = $"Неверно. Правильный ответ: {correctText}";
+        }
+
+        feedbackTimer?.Dispose();
+        feedbackTimer = new Timer(_ =>
+        {
+            feedbackKind = null;
+            _ = InvokeAsync(StateHasChanged);
+        }, null, 3500, Timeout.Infinite);
+        return InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>Игрок ответил на все вопросы и ждёт остальных.</summary>
+    [JSInvokable]
+    public Task OnPlayerFinished()
+    {
+        StopTicker();
+        question = null;
+        screen = Screen.Finished;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public async Task OnGameEnded(List<LeaderboardEntryDto> value)
+    {
+        StopTicker();
+        feedbackKind = null;
+        finalLeaderboard = value;
+        question = null;
+        screen = Screen.Final;
+        await SaveToHistoryAsync(value);
+        await EndSessionAsync();
+    }
+
+    [JSInvokable]
+    public Task OnHostDisconnected()
+    {
+        StopTicker();
+        endMessage = "Ведущий отключился.";
+        screen = Screen.Aborted;
+        return EndSessionAsync();
+    }
+
+    /// <summary>Записывает завершённую игру в историю профиля (localStorage).</summary>
+    private async Task SaveToHistoryAsync(List<LeaderboardEntryDto> board)
+    {
+        var mine = board.FirstOrDefault(e => IsMe(e.Nick));
+        if (mine is null || string.IsNullOrEmpty(roomCode)) return;
+        var total = hiddenGame ? 0 : totalQuestions;   // 0: число верных ответов неизвестно
+        await Profiles.AddHistoryAsync(new GameHistoryItem(
+            roomCode, nick, mine.Rank, mine.Score, board.Count, correctCount, total, DateTime.UtcNow));
+    }
+
+    /// <summary>Отправка ответа. Время ответа фиксирует сервер, не клиент.</summary>
+    private async Task SubmitAsync(int optionId)
+    {
+        if (question is null || answered || submitting) return;
+        submitting = true;
+        error = null;
+        try
+        {
+            var response = await JS.InvokeAsync<AnswerResult>("quizRoom.submitAnswer", connectionId, roomCode, optionId);
+            if (response.Accepted) answered = true;   // следующий вопрос придёт сам
+            else error = response.Error ?? "Ответ не принят";
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { submitting = false; }
+    }
+
+    // ---------------- Таймер по серверному времени начала вопроса ----------------
+
+    private void StartTicker()
+    {
+        StopTicker();
+        if (question is null || question.TimeLimitSec <= 0) return;   // без ограничения времени таймер не нужен
+        UpdateRemaining();
+        ticker = new Timer(_ =>
+        {
+            UpdateRemaining();
+            _ = InvokeAsync(StateHasChanged);
+        }, null, 250, 250);
+    }
+
+    private void StopTicker()
+    {
+        ticker?.Dispose();
+        ticker = null;
+    }
+
+    private void UpdateRemaining()
+    {
+        if (question is null || question.TimeLimitSec <= 0) return;
+        var started = question.StartedAtUtc.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(question.StartedAtUtc, DateTimeKind.Utc)
+            : question.StartedAtUtc.ToUniversalTime();
+        var left = question.TimeLimitSec - (DateTime.UtcNow - started).TotalSeconds;
+        remaining = (int)Math.Clamp(Math.Ceiling(left), 0, question.TimeLimitSec);
+    }
+
+    private int TimerPercent() =>
+        question is null || question.TimeLimitSec == 0 ? 0 : remaining * 100 / question.TimeLimitSec;
+
+    private bool IsMe(string entryNick) =>
+        string.Equals(entryNick, nick, StringComparison.OrdinalIgnoreCase);
+
+    private async Task EndSessionAsync()
+    {
+        await JS.InvokeVoidAsync("quizRoom.clearSession");
+        await InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>Возврат на экран ввода кода: закрываем соединение.</summary>
+    private async Task Reload()
+    {
+        await DisposeConnectionAsync();
+        question = null;
+        finalLeaderboard = null;
+        error = null;
+        roomCode = null;
+        codeEntered = false;
+        inputCode = "";
+        connectionState = "connected";
+        feedbackKind = null;
+        await JS.InvokeVoidAsync("quizRoom.clearSession");
+        screen = Screen.Join;
+    }
+
+    private async Task DisposeConnectionAsync()
+    {
+        StopTicker();
+        feedbackTimer?.Dispose();
+        try { await JS.InvokeVoidAsync("quizRoom.stop", connectionId); } catch { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await DisposeConnectionAsync();
+        self?.Dispose();
+    }
+}

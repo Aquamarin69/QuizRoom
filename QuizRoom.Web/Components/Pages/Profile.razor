@@ -1,0 +1,302 @@
+@page "/profile"
+@layout Layout.EmptyLayout
+@rendermode InteractiveServer
+@using System.Security.Claims
+@using QuizRoom.Contracts
+@using QuizRoom.Web.Services
+@inject ProfileService Profiles
+@inject IQuizService QuizService
+@inject HostSession HostSession
+@inject IJSRuntime JS
+@inject AuthenticationStateProvider AuthProvider
+@inject NavigationManager Navigation
+
+<PageTitle>Профиль — QuizRoom</PageTitle>
+
+<div class="pf-page">
+    <div class="pf-top">
+        <a class="pf-back" href="/">← На главную</a>
+        <h1 class="pf-logo">Quiz<span>Room</span></h1>
+    </div>
+
+    <div class="pf-grid">
+        <nav class="pf-nav pf-card" aria-label="Разделы профиля">
+            <div class="pf-nav-me">
+                <Avatar Seed="@seed" Size="84" />
+                <strong class="pf-nav-name">@(string.IsNullOrWhiteSpace(profileNick) ? "Гость" : profileNick)</strong>
+                @if (login is not null)
+                {
+                    <span class="pf-nav-sub">Ведущий: @login</span>
+                }
+            </div>
+            <button class="pf-nav-item @(tab == "info" ? "pf-nav-on" : "")" @onclick='() => SetTab("info")'>
+                <span class="pf-nav-icon">📊</span> Общая информация
+            </button>
+            <button class="pf-nav-item @(tab == "profile" ? "pf-nav-on" : "")" @onclick='() => SetTab("profile")'>
+                <span class="pf-nav-icon">✏️</span> Профиль
+            </button>
+            <button class="pf-nav-item @(tab == "quizzes" ? "pf-nav-on" : "")" @onclick='() => SetTab("quizzes")'>
+                <span class="pf-nav-icon">🎓</span> Мои викторины
+            </button>
+        </nav>
+
+        <section class="pf-content">
+            @if (tab == "info")
+            {
+                <div class="pf-card pf-head">
+                    <Avatar Seed="@seed" Size="96" />
+                    <div>
+                        <h2 class="pf-title">@(string.IsNullOrWhiteSpace(profileNick) ? "Гость" : profileNick)</h2>
+                        <p class="pf-muted">Общая информация о ваших играх на этом устройстве</p>
+                    </div>
+                </div>
+
+                <div class="pf-stats">
+                    <div class="pf-stat"><span class="pf-stat-num">@stats.Games</span><span class="pf-stat-label">игр сыграно</span></div>
+                    <div class="pf-stat"><span class="pf-stat-num">@(stats.AveragePercent < 0 ? "—" : stats.AveragePercent + "%")</span><span class="pf-stat-label">верных ответов в среднем</span></div>
+                    <div class="pf-stat"><span class="pf-stat-num">@(stats.BestRank == 0 ? "—" : stats.BestRank.ToString())</span><span class="pf-stat-label">лучшее место за последние 10 игр</span></div>
+                    <div class="pf-stat"><span class="pf-stat-num">@stats.TotalPoints</span><span class="pf-stat-label">очков всего</span></div>
+                </div>
+
+                <div class="pf-card">
+                    <h3 class="pf-section">Пройденные викторины</h3>
+                    @if (history.Count == 0)
+                    {
+                        <p class="pf-empty">Вы ещё не сыграли ни одной игры на этом устройстве. Введите код комнаты на главной странице.</p>
+                    }
+                    else
+                    {
+                        <ul class="pf-list">
+                            @foreach (var h in history)
+                            {
+                                <li class="pf-row">
+                                    <div class="pf-row-main">
+                                        <strong>Комната @h.Code</strong>
+                                        <span>Игроков: @h.Players · @h.DateUtc.ToLocalTime().ToString("d MMM yyyy, HH:mm")</span>
+                                    </div>
+                                    <div class="pf-row-res">
+                                        <strong>@h.Rank место</strong>
+                                        <span>@h.Score очков@(h.Total > 0 ? $" · {h.Correct} из {h.Total} верно" : "")</span>
+                                    </div>
+                                </li>
+                            }
+                        </ul>
+                    }
+                </div>
+            }
+            else if (tab == "profile")
+            {
+                <div class="pf-card pf-edit">
+                    <h3 class="pf-section">Профиль</h3>
+                    <div class="pf-edit-grid">
+                        <div class="pf-edit-avatar">
+                            <Avatar Seed="@seed" Size="160" />
+                            <span class="pf-muted">Так вас видят в игре</span>
+                        </div>
+                        <div>
+                            <label class="pf-label" for="pf-nick">Ник (его увидят другие игроки)</label>
+                            <input id="pf-nick" class="pf-input" @bind="nickDraft" @bind:event="oninput" maxlength="20" placeholder="Придумайте ник" />
+                            @if (!string.IsNullOrEmpty(nickMessage))
+                            {
+                                <div class="pf-msg @(nickOk ? "pf-msg-ok" : "pf-msg-bad")">@nickMessage</div>
+                            }
+                            <button class="pf-btn pf-btn-inline" @onclick="SaveNickAsync">Сохранить ник</button>
+
+                            <h4 class="pf-sub-title">Иконка профиля</h4>
+                            <div class="pf-gallery">
+                                @foreach (var option in AvatarOptions())
+                                {
+                                    <button type="button" class="pf-pick @(option == seed ? "pf-pick-on" : "")" @onclick="() => PickAvatarAsync(option)" aria-label="Выбрать аватар">
+                                        <Avatar Seed="@option" Size="64" />
+                                    </button>
+                                }
+                            </div>
+                            <button class="pf-btn pf-btn-light pf-btn-inline" @onclick="MoreAvatars">Показать другие</button>
+                        </div>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="pf-card">
+                    <h3 class="pf-section">Мои викторины</h3>
+                    @if (login is null)
+                    {
+                        <p class="pf-empty">Викторины и комнаты создают авторизованные ведущие. Войдите или зарегистрируйтесь: для игры это не нужно.</p>
+                        <AuthForm />
+                    }
+                    else
+                    {
+                        <div class="pf-quiz-bar">
+                            <p class="pf-muted">Создавайте викторины, редактируйте вопросы и запускайте игровые комнаты.</p>
+                            <button class="pf-btn pf-btn-light pf-btn-inline" @onclick="LogoutAsync">Выйти из аккаунта</button>
+                        </div>
+
+                        <div class="pf-create">
+                            <input class="pf-input" @bind="newTitle" @bind:event="oninput" maxlength="100" placeholder="Название новой викторины" />
+                            <button class="pf-btn pf-btn-inline" @onclick="CreateQuizAsync" disabled="@quizBusy">Создать</button>
+                        </div>
+                        @if (!string.IsNullOrEmpty(quizError))
+                        {
+                            <div class="pf-msg pf-msg-bad">@quizError</div>
+                        }
+
+                        @if (quizzes is null)
+                        {
+                            <p class="pf-empty">Загрузка…</p>
+                        }
+                        else if (quizzes.Count == 0)
+                        {
+                            <p class="pf-empty">Викторин пока нет. Введите название выше и нажмите «Создать».</p>
+                        }
+                        else
+                        {
+                            <ul class="pf-list pf-quizzes">
+                                @foreach (var q in quizzes)
+                                {
+                                    <li class="pf-quiz">
+                                        <div class="pf-quiz-info">
+                                            <strong class="pf-quiz-title">@q.Title</strong>
+                                            <span class="pf-muted">Вопросов: @q.QuestionCount</span>
+                                        </div>
+                                        <div class="pf-quiz-actions">
+                                            @if (confirmDeleteId == q.Id)
+                                            {
+                                                <span class="pf-muted">Удалить викторину?</span>
+                                                <button class="pf-btn pf-btn-danger pf-btn-inline" @onclick="() => DeleteQuizAsync(q.Id)">Да, удалить</button>
+                                                <button class="pf-btn pf-btn-light pf-btn-inline" @onclick="() => confirmDeleteId = null">Отмена</button>
+                                            }
+                                            else
+                                            {
+                                                <a class="pf-btn pf-btn-inline" href="/host/quizzes/@q.Id/launch">Запустить</a>
+                                                <a class="pf-btn pf-btn-light pf-btn-inline" href="/host/quizzes/@q.Id/edit">Редактор</a>
+                                                <button class="pf-btn pf-btn-light pf-btn-inline" @onclick="() => confirmDeleteId = q.Id">Удалить</button>
+                                            }
+                                        </div>
+                                    </li>
+                                }
+                            </ul>
+                        }
+                    }
+                </div>
+            }
+        </section>
+    </div>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "tab")] public string? TabParam { get; set; }
+
+    private string tab = "info";
+    private string seed = "guest";
+    private string profileNick = "";
+    private string nickDraft = "";
+    private string? nickMessage;
+    private bool nickOk;
+    private string avatarSalt = "a";
+    private string? login;
+    private List<GameHistoryItem> history = new();
+    private ProfileStats stats = new(0, -1, 0, 0);
+    private List<QuizSummaryDto>? quizzes;
+    private string newTitle = "";
+    private string? quizError;
+    private bool quizBusy;
+    private int? confirmDeleteId;
+    private bool loaded;
+
+    protected override async Task OnInitializedAsync()
+    {
+        tab = TabParam switch { "quizzes" => "quizzes", "profile" => "profile", _ => "info" };
+        var state = await AuthProvider.GetAuthenticationStateAsync();
+        if (state.User.Identity?.IsAuthenticated == true)
+        {
+            login = state.User.FindFirstValue(ClaimTypes.Name);
+            HostSession.Initialize(state.User);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || loaded) return;
+        loaded = true;
+        var profile = await Profiles.GetAsync();
+        seed = profile.AvatarSeed;
+        profileNick = profile.Nick;
+        nickDraft = profile.Nick;
+        history = await Profiles.GetHistoryAsync();
+        stats = ProfileService.Stats(history);
+        if (login is not null) quizzes = await QuizService.GetMyQuizzesAsync();
+        StateHasChanged();
+    }
+
+    private void SetTab(string value) => tab = value;
+
+    // ---------------- Профиль: ник и иконка ----------------
+
+    private async Task SaveNickAsync()
+    {
+        var value = nickDraft.Trim();
+        if (value.Length is < 2 or > 20)
+        {
+            nickOk = false;
+            nickMessage = "Ник должен быть от 2 до 20 символов.";
+            return;
+        }
+        profileNick = value;
+        await Profiles.SaveAsync(new UserProfile(value, seed));
+        nickOk = true;
+        nickMessage = "Ник сохранён.";
+    }
+
+    private async Task PickAvatarAsync(string value)
+    {
+        seed = value;
+        await Profiles.SaveAsync(new UserProfile(profileNick, value));
+    }
+
+    private void MoreAvatars() => avatarSalt = AvatarGenerator.RandomSeed();
+
+    /// <summary>12 вариантов аватара: текущий и 11 новых; «Показать другие» меняет набор.</summary>
+    private IEnumerable<string> AvatarOptions()
+    {
+        yield return seed;
+        for (var i = 0; i < 11; i++) yield return $"{avatarSalt}-{i}";
+    }
+
+    // ---------------- Мои викторины ----------------
+
+    private async Task CreateQuizAsync()
+    {
+        quizError = null;
+        quizBusy = true;
+        try
+        {
+            var (quizId, validation) = await QuizService.CreateQuizAsync(newTitle.Trim());
+            if (quizId is null)
+            {
+                quizError = string.Join(" ", validation.Errors);
+                return;
+            }
+            Navigation.NavigateTo($"/host/quizzes/{quizId.Value}/edit");   // сразу в редактор
+        }
+        finally { quizBusy = false; }
+    }
+
+    private async Task DeleteQuizAsync(int id)
+    {
+        quizBusy = true;
+        try
+        {
+            await QuizService.DeleteQuizAsync(id);
+            confirmDeleteId = null;
+            quizzes = await QuizService.GetMyQuizzesAsync();
+        }
+        finally { quizBusy = false; }
+    }
+
+    private async Task LogoutAsync()
+    {
+        await JS.InvokeVoidAsync("quizRoom.logout");
+        Navigation.NavigateTo("/profile", forceLoad: true);
+    }
+}
